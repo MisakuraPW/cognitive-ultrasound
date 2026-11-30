@@ -116,7 +116,7 @@ case $task in
         echo "BF_ENV_OK $torch_env"
         ;;
     gpu-smoke|bf-smoke|bf-train|seqdiff-smoke|seqdiff-train|seqdiff-resume-*|accel-compare|\
-    bf-core|seqdiff-core|bf-core-resume-*|seqdiff-core-resume-*|accel-core-test|delay-recon|delay-recon-resume-*)
+    bf-core|seqdiff-core|bf-core-resume-*|seqdiff-core-resume-*|accel-core-test|delay-recon|delay-recon-resume-*|flow-compare|flow-compare-resume-*)
         module load anaconda3-2024.10-1
         source "$(conda info --base)/etc/profile.d/conda.sh"
         conda activate "$env_dir"

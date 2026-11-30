@@ -37,7 +37,7 @@ if [[ $(pwd -P) != "$checkout" ]]; then
 fi
 out="$root/jobs/acceleration/$task-$SLURM_JOB_ID"
 if [[ $task == *-resume-* ]]; then
-    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon)-resume-([1-9][0-9]*)$ ]]
+    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare)-resume-([1-9][0-9]*)$ ]]
     original=${BASH_REMATCH[1]}
     prior=${BASH_REMATCH[2]}
     if [[ $original == seqdiff ]]; then original=seqdiff-train; fi
@@ -56,6 +56,17 @@ fi
 printf 'experiment_output=%s\n' "$out"
 export MPLBACKEND=Agg CUBLAS_WORKSPACE_CONFIG=:4096:8 JAX_PLATFORMS=cuda
 export KERAS_BACKEND=jax
+
+if [[ $task == flow-compare* ]]; then
+    flow_env="$root/envs/flow-zea018-jax0102"
+    test -s "$flow_env/flow-versions.txt"
+    if [[ $task == flow-compare ]]; then printf '%s\n' "$revision" > "$out/revision.txt"; fi
+    export PYTHONNOUSERSITE=1
+    exec "$flow_env/bin/python" -u -m cognitive_ultrasound.flow_comparison \
+        --data "$data" --reference "$root/jobs/acceleration/delay-recon-1885012" \
+        --official-config "$PWD/checkpoints/official/config.json" \
+        --preset "$root/external/flowmatching-echonetlvh/preset-60c13f3/3ch-224x112" --output "$out"
+fi
 
 if [[ $task == delay-recon* ]]; then
     if [[ $task == delay-recon ]]; then printf '%s\n' "$revision" > "$out/revision.txt"; fi
