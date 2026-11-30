@@ -62,7 +62,8 @@ if [[ $task == flow-compare* ]]; then
     test -s "$flow_env/flow-versions.txt"
     if [[ $task == flow-compare ]]; then printf '%s\n' "$revision" > "$out/revision.txt"; fi
     export PYTHONNOUSERSITE=1
-    exec "$flow_env/bin/python" -u -m cognitive_ultrasound.flow_comparison \
+    exec env LD_PRELOAD="${FLOW_CUDNN_PRELOAD:?Missing verified cuDNN paths}" \
+        "$flow_env/bin/python" -u -m cognitive_ultrasound.flow_comparison \
         --data "$data" --reference "$root/jobs/acceleration/delay-recon-1885012" \
         --official-config "$PWD/checkpoints/official/config.json" \
         --preset "$root/external/flowmatching-echonetlvh/preset-60c13f3/3ch-224x112" --output "$out"

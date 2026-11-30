@@ -139,6 +139,14 @@ case $task in
         mkdir -p -- "$out"
         nvidia-smi
         export NVIDIA_TF32_OVERRIDE=0 XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONUNBUFFERED=1
+        if [[ $task == flow-compare* ]]; then
+            # The Python 3.12 executable can resolve Anaconda's cuDNN 9.1
+            # ahead of LD_LIBRARY_PATH through its ELF RPATH.
+            flow_cudnn=("$cudnn_dir"/libcudnn*.so.9)
+            for library in "${flow_cudnn[@]}"; do [[ -r $library ]]; done
+            FLOW_CUDNN_PRELOAD=$(IFS=:; printf '%s' "${flow_cudnn[*]}")
+            export FLOW_CUDNN_PRELOAD
+        fi
         if [[ $task != gpu-smoke ]]; then
             export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
             exec bash scripts/seu_acceleration.sh "$task" "$root" "$target_data" "$env_dir/bin/python" "$3"

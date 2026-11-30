@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import ctypes
 import os
 import platform
 import time
@@ -297,9 +298,16 @@ def write_report(output, results, runtime):
 
 def device_identity():
     gpu = hardware()
+    cudnn = ctypes.CDLL("libcudnn.so.9").cudnnGetVersion
+    cudnn.restype = ctypes.c_size_t
+    runtime_cudnn = cudnn()
+    if runtime_cudnn < 90800:
+        raise RuntimeError(f"Loaded cuDNN {runtime_cudnn}, expected 9.8 or newer")
+    emit("FLOW_CUDNN_OK", runtime=runtime_cudnn)
     return dict(gpu_model=(gpu["gpu"] or "").split(",")[0].strip(),
                 driver=(gpu["gpu"] or "").split(",")[-1].strip(),
                 python=platform.python_version(),
+                cudnn=runtime_cudnn,
                 versions={p: version(p) for p in ("jax", "jaxlib", "keras", "zea", "h5py", "scikit-image")})
 
 
