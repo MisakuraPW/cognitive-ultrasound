@@ -37,7 +37,7 @@ if [[ $(pwd -P) != "$checkout" ]]; then
 fi
 out="$root/jobs/acceleration/$task-$SLURM_JOB_ID"
 if [[ $task == *-resume-* ]]; then
-    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core)-resume-([1-9][0-9]*)$ ]]
+    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon)-resume-([1-9][0-9]*)$ ]]
     original=${BASH_REMATCH[1]}
     prior=${BASH_REMATCH[2]}
     if [[ $original == seqdiff ]]; then original=seqdiff-train; fi
@@ -56,6 +56,12 @@ fi
 printf 'experiment_output=%s\n' "$out"
 export MPLBACKEND=Agg CUBLAS_WORKSPACE_CONFIG=:4096:8 JAX_PLATFORMS=cuda
 export KERAS_BACKEND=jax
+
+if [[ $task == delay-recon* ]]; then
+    if [[ $task == delay-recon ]]; then printf '%s\n' "$revision" > "$out/revision.txt"; fi
+    exec "$jax_python" -u -m cognitive_ultrasound.delayed_casl --data "$data" \
+        --checkpoint "$PWD/checkpoints/official" --output "$out"
+fi
 
 torch_python=$jax_python
 if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test ]]; then
