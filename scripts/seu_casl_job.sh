@@ -36,6 +36,9 @@ check_layout() {
 }
 
 case $task in
+    flow-env)
+        exec bash scripts/seu_flow_env.sh "$root"
+        ;;
     data-prep)
         archive="$share/$dataset.tar"
         copy_stage="$nvme/.$dataset.copying"
