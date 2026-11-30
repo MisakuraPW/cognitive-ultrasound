@@ -9,11 +9,13 @@ description: "用东南大学智算平台的专用 Edge 和后台 WebSSH 管理�
 
 在当前目录或其 `cognitive-ultrasound` 子目录找 `scripts/seu_portal/client.cjs`。从别的工作区管理同一个 CASL 项目时，读取**本技能安装目录**的 `checkout.txt`，其中一行是本机的仓库绝对路径。在找到的仓库中执行 `node scripts/seu_portal/client.cjs 操作`。项目约定见仓库 `AGENTS.md`，详细命令与故障处理见 `docs/seu_webssh_client.md`。查本机历史验收时，仓库上一级的 `reports/东南大学智算平台_CASL作业与队列指南.md` 保存了作业号和实测结果。
 
-服务器端的同步、提交目标固定为 `~/casl/cognitive-ultrasound`。用户指定另一个研究项目时，先确认其远端仓库、提交入口和日志目录，再适配客户端。只切换本地工作目录也会命中原 CASL 仓库。
+服务器端的 `sync`、`submit` 快捷操作指向 `~/casl/cognitive-ultrasound`。通用 `exec` 可直接进入用户指定的其他项目目录。遇到旧工作树中缺少 `exec` 的客户端，使用安装目录的 `checkout.txt` 定位本机维护的客户端。
 
 接手时用 `session` 看专用窗口，用 `probe` 确认学校终端和代码版本。窗口已关闭时用 `login` 打开，学校要求认证时请用户在该窗口完成并进入「智算平台 → 远程终端」。终端失联先用 `reconnect`，保留窗口供后续会话复用。后台客户端要在同一 Windows 用户环境运行，需要本机权限时只申请当前客户端操作。凭据由用户在学校页面填写。
 
 ## 按用户请求操作
+
+预设操作以外直接用 `exec 'Bash 命令'`，例如查实验目录、读 JSON/CSV、用 awk 汇总、诊断 Git 或指定 HTTP/1.1。需要多行或复杂引号时，用 PowerShell 单引号 here-string 管道传给 `exec --stdin`。可用 `--timeout 秒数` 设定时限。每次运行都是独立的非交互 Bash，涉及同一目录或环境的步骤放在同一条请求。按用户当次授权执行，计算作业仍走调度器。超时或失联先核查状态，再决定是否重试。协议 2 的旧窗口须在空闲时一次性换成新版，具体命令见后台 WebSSH 指南。
 
 | 用户意图 | 助手执行 |
 | --- | --- |

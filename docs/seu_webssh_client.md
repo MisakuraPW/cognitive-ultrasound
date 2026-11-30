@@ -20,6 +20,30 @@ node scripts/seu_portal/client.cjs probe
 
 读取作业时如果收不到完整回显，客户端会尝试重连原登录并重读一次。也可用 `reconnect` 打开新的 WebSSH 标签并验证连接。学校要求重新认证时，由用户在该窗口操作。平常保留专用窗口，`close` 用于主动结束本机连接。
 
+## 通用 Bash 命令
+
+预设操作之外，助手直接通过 `exec` 使用当前学校账号的非交互 Bash。可以读取本人作业单独写出的 JSON、CSV，运行管道、按病例汇总，或为一次 Git 同步指定连接参数。只要专用窗口已经登录，命令在后台运行，你可以继续使用桌面。
+
+```powershell
+node scripts/seu_portal/client.cjs exec 'cd ~/casl/cognitive-ultrasound && git rev-parse --short HEAD'
+node scripts/seu_portal/client.cjs exec --timeout 110 'cd ~/casl/cognitive-ultrasound && GIT_TERMINAL_PROMPT=0 timeout 90 git -c http.version=HTTP/1.1 pull --ff-only origin main'
+```
+
+涉及 Bash 变量、引号或多行代码时，用 PowerShell 单引号 here-string 保留原文。下面的命令只读取指定作业的结果。运行时把 `123456` 换成实际作业号。
+
+```powershell
+@'
+set -e
+cd ~/casl/jobs/acceleration/delay-recon-123456
+cat summary.json
+awk -F, 'NR>1 {n[$2]++} END {for (k in n) print k, n[k]}' paired_cases.csv
+'@ | node scripts/seu_portal/client.cjs exec --stdin
+```
+
+每次调用在新的 Bash 子进程执行，`cd`、激活环境和依赖它们的命令写在同一次调用。返回标准输出、标准错误的合并文本和远端退出码。单次显示前 24,000 字节，截断时有提示。较大的结果在学校端汇总或用 `sed -n` 分页。默认命令时限 120 秒，`--timeout` 指定秒数，远端超时返回 124。训练、推理仍按学校规则提交到计算节点。终端失联且命令可能已经执行时，先检查其结果，通用命令不会自动重放。
+
+旧窗口的 `session` 显示协议 2。等进行中的终端操作结束，用 `close`、`login` 一次性切换到协议 3，按学校要求完成认证。此后其他会话继续复用这个窗口。
+
 ## 提交、按号查询与历史排查
 
 | 想做的事 | 仓库内的命令 |
@@ -72,7 +96,7 @@ L20 实测使用 JAX 0.6.2、TensorFlow 2.20.0、学校的 CUDA 12.8 和 cuDNN 9
 
 GPU 冒烟的日志为 `~/casl/jobs/acceptance/casl-gpu-smoke-作业号.log`。同目录下的 `gpu-作业号/gpu.json` 记录框架检测，`gpu-作业号/evaluation/manifest.json` 记录配置与病例，`evaluation/casl/lines_007/病例编号/frames.csv` 记录实际线数、PSNR、SSIM 和逐帧耗时，`trajectory/` 保存配置选中的样例。新会话交接时，给出作业号、Git 提交、终态与退出码、关键日志和结果路径，就能从同一份证据继续工作。
 
-**在另一个研究项目使用时**，学校账号的作业队列可以复用，当前 `sync` 和 `submit` 固定指向 CASL 仓库，`logs` 读取本人 CASL 作业目录。要为其他项目提交任务或读取其文件，先接入该项目的仓库、任务入口和日志目录。
+**在另一个研究项目使用时**，`exec` 可以直接进入该账号有权限的项目目录并运行相应命令。快捷操作 `sync`、`submit` 和 `logs` 仍使用 CASL 仓库及日志目录。
 
 ## 本机运行条件
 

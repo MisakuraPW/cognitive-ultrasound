@@ -65,4 +65,27 @@ function shellCommand(request) {
   }
 }
 
-module.exports={shellCommand};
+// The interactive terminal accepts single lines. Keep quotes, heredocs and
+// UTF-8 out of its line editor and deliver the original script to Bash.
+function execInput(request) {
+  const action = validated(request);
+  if (action.op !== 'exec') throw new Error('Expected exec.');
+  const encoded = Buffer.from(action.script, 'utf8').toString('base64');
+  const setup = [];
+  let source = "'" + encoded + "'";
+  if (encoded.length > 1500) {
+    for (let offset=0; offset<encoded.length; offset+=1500)
+      setup.push((offset ? 'seu_exec_text+=' : 'seu_exec_text=') + "'" + encoded.slice(offset,offset+1500) + "'");
+    source = '"$seu_exec_text"';
+  }
+  const check = setup.length ? '[[ ${#seu_exec_text} == '+encoded.length+' ]] || exit 125; ' : '';
+  const command = check+'timeout -k 5s '+action.seconds+'s bash -c "$(printf %s '+source+' | base64 -d)" </dev/null';
+  // Drain excess bytes so commands finish normally and PIPESTATUS preserves
+  // their actual exit code. Base64 keeps trailing newlines in terminal output.
+  const capture = 'seu_portal_data=$( ( '+command+' ) 2>&1 | { head -c 24001 | base64 -w0; cat >/dev/null; }; exit "${PIPESTATUS[0]}"); '+
+    'seu_portal_rc=$?; unset seu_exec_text; seu_portal_cut=0; '+
+    'if (( ${#seu_portal_data} > 32000 )); then seu_portal_cut=1; seu_portal_data=${seu_portal_data:0:32000}; fi; ';
+  return {setup,capture};
+}
+
+module.exports={shellCommand,execInput};

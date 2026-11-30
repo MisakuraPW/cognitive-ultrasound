@@ -40,7 +40,7 @@ async function run() {
     socket.on('error',()=>{});
     socket.on('data',async function onData(part) {
       input+=part;
-      if(input.length>4096) return socket.destroy();
+      if(input.length>220000) return socket.destroy();
       if(!input.includes('\n')) return;
       socket.removeListener('data',onData);
       let ownsBusy=false;
@@ -53,7 +53,7 @@ async function run() {
         const action=validated(payload.request);
         if(action.op==='session') {
           const pages=(context?.pages()||[]).map(safePage);
-          return socket.end(JSON.stringify({ok:true,protocol:2,browser:ready?'open':'starting',pages}));
+          return socket.end(JSON.stringify({ok:true,protocol:3,browser:ready?'open':'starting',pages}));
         }
         if(action.op==='close') {
           if(busy) throw new Error('Another operation is in progress.');
@@ -63,6 +63,7 @@ async function run() {
         if(!ready) throw new Error('The dedicated browser is starting.');
         if(busy) return socket.end(JSON.stringify({ok:false,code:'BUSY',error:'Another operation is active; the new request has not started.'}));
         ownsBusy=busy=true;
+        if (action.op==='exec') socket.setTimeout(action.seconds*1000+185000);
         let result;
         if(action.op==='reconnect') {
           const old=context.pages().filter(p=>schoolPortalTab(p));

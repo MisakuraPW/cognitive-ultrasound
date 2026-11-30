@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {parseAction, validated} = require('./commands.cjs');
-const {shellCommand} = require('./workload.cjs');
+const {shellCommand,execInput} = require('./workload.cjs');
 const {runAction} = require('./client.cjs');
 
 const bash = process.env.GIT_BASH_EXE || (process.platform === 'win32'
@@ -15,15 +15,53 @@ const bash = process.env.GIT_BASH_EXE || (process.platform === 'win32'
 
 test('the RPC and CLI accept the same argument bounds', () => {
   for (const args of [['status', '123456'], ['logs','17','200'], ['history'], ['history','90'],
-    ['submit','gpu-smoke','gpu-L20'], ['gpu-report','17'], ['session'], ['reconnect']]) {
+    ['submit','gpu-smoke','gpu-L20'], ['gpu-report','17'], ['session'], ['reconnect'], ['exec','pwd']]) {
     const expected = parseAction(args);
     assert.deepEqual(validated(JSON.parse(JSON.stringify(expected))), expected);
   }
   for (const args of [['status','17;id'], ['logs','12','0'], ['logs','12','201'], ['history','91'],
-    ['submit','foo\nid'], ['submit','cpu-check','--wrap=x'], ['sync','HEAD'], ['exec','whoami']]) {
+    ['submit','foo\nid'], ['submit','cpu-check','--wrap=x'], ['sync','HEAD'], ['exec',''], ['exec','pwd','pwd']]) {
     assert.throws(() => parseAction(args));
   }
   assert.throws(() => validated({op:'probe',command:'unexpected'}));
+});
+
+test('exec supports multiline UTF-8 from stdin and checks malformed RPC input', () => {
+  const script = "printf '心超\\n'\n";
+  const action = parseAction(['exec','--timeout','90','--stdin'], () => '\uFEFF'+script.replace(/\n/g,'\r\n'));
+  assert.deepEqual(action, {op:'exec', script, seconds:90});
+  assert.deepEqual(validated(action), action);
+  for (const patch of [{script:{}}, {script:'x\0'}, {seconds:-1}, {seconds:'90'}, {script:'x'.repeat(32769)}])
+    assert.throws(() => validated({...action, ...patch}));
+});
+
+function runExec(script, seconds=8) {
+  const {setup,capture}=execInput({op:'exec',script,seconds});
+  assert.ok([...setup,capture].every(line=>!line.includes('\n') && line.length<3000));
+  const bashInput=['export PATH=/usr/bin:/bin:$PATH', ...setup, capture,
+    'printf "%s:%s:%s" "$seu_portal_rc" "$seu_portal_cut" "$seu_portal_data"'].join('\n');
+  const r=spawnSync(bash,['--noprofile','--norc'],{input:bashInput,encoding:'utf8'});
+  assert.equal(r.status,0,r.stderr);
+  const [rc,cut,data]=r.stdout.split(':');
+  return {rc:Number(rc),cut:cut==='1',bytes:Buffer.from(data,'base64')};
+}
+
+test('ordinary Bash pipelines and heredocs return exact text and exit status for short and chunked scripts', {skip:!bash}, () => {
+  const script = "awk -F, 'NR>1{sum+=$2} END{print sum}' <<'CSV'\nid,value\na,3\nb,4\nCSV\n"+
+    "printf '%s\\n' '心超 $HOME `date`' >&2\nexit 19";
+  const expected={rc:19,cut:false,bytes:Buffer.from('7\n心超 $HOME `date`\n')};
+  assert.deepEqual(runExec(script),expected);
+  assert.deepEqual(runExec('#'+'padding'.repeat(800)+'\n'+script),expected);
+  assert.deepEqual(runExec(':'),{rc:0,cut:false,bytes:Buffer.alloc(0)});
+});
+
+test('exec drains long output, signals truncation, and honors the remote deadline', {skip:!bash}, () => {
+  const long=runExec("awk 'BEGIN{for(i=0;i<80000;i++)printf \"a\"}'; exit 9");
+  assert.equal(long.rc,9);
+  assert.equal(long.cut,true);
+  assert.equal(long.bytes.length,24000);
+  assert.ok(long.bytes.every(byte=>byte===97));
+  assert.equal(runExec('sleep 10',1).rc,124);
 });
 
 test('generated commands are valid Bash, including the WebSSH capture wrapper', {skip: !bash}, () => {
@@ -80,7 +118,7 @@ test('a live job cannot turn its stdout path into an arbitrary file read', {skip
 });
 
 test('a read can reconnect once; an uncertain submission is never sent again', async () => {
-  for (const op of ['status', 'submit', 'sync']) {
+  for (const op of ['status', 'submit', 'sync', 'exec']) {
     const calls = [];
     const result = await runAction({op}, async action => {
       calls.push(action.op);

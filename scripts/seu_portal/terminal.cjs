@@ -97,16 +97,24 @@ async function receive(terminal,marker,offset,timeout) {
   throw new Error('WebSSH did not return a complete response. Inspect the dedicated terminal and the job queue before retrying a submission.');
 }
 async function execute(context,action,selected) {
-  // All shell input is constructed locally from known operations and validated arguments.
-  const {shellCommand}=require('./workload.cjs');
-  const command=shellCommand(action);
+  const {shellCommand,execInput}=require('./workload.cjs');
   const terminal=await getTerminal(context,selected);
   const marker='SEU'+crypto.randomBytes(8).toString('hex');
-  const start='seu_portal_out=$( ( '+command+' ) 2>&1); seu_portal_rc=$?; '+
+  let start;
+  if (action.op==='exec') {
+    if (new URL(terminal.page.url()).pathname!==new URL(portal).pathname)
+      throw new Error('Open the official WebSSH terminal before running a Bash command.');
+    const {setup,capture}=execInput(action);
+    for (const line of setup) await send(terminal,line);
+    start=capture;
+  } else {
+    start='seu_portal_out=$( ( '+shellCommand(action)+' ) 2>&1); seu_portal_rc=$?; '+
     'seu_portal_cut=0; (( ${#seu_portal_out} <= 24000 )) || seu_portal_cut=1; '+
     'seu_portal_data=$(printf %s "${seu_portal_out:0:24000}" | base64 -w0); unset seu_portal_out; ';
+  }
   await send(terminal,start+packet(marker,0));
-  const first=await receive(terminal,marker,0,action.op==='sync'?53000:23000);
+  const firstWait=action.op==='exec' ? action.seconds*1000+15000 : (action.op==='sync'?53000:23000);
+  const first=await receive(terminal,marker,0,firstWait);
   if(first.len>140000)throw new Error('Invalid WebSSH response size.');
   let data=first.data;
   if(data.length!==Math.min(chunk,first.len))throw new Error('Incomplete first response block.');
@@ -119,7 +127,8 @@ async function execute(context,action,selected) {
     data+=next.data;
   }
   await send(terminal,'unset seu_portal_data seu_portal_rc seu_portal_cut');
-  const output=Buffer.from(data,'base64').toString('utf8')+(first.cut?'\n[output capped at 24000 characters]':'');
+  const unit=action.op==='exec'?'bytes':'characters';
+  const output=Buffer.from(data,'base64').toString('utf8')+(first.cut?'\n[output capped at 24000 '+unit+']\n':'');
   return {ok:first.rc===0,exitCode:first.rc,output};
 }
 module.exports={execute,packet};
