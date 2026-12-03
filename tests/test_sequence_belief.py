@@ -51,7 +51,7 @@ def test_unobserved_perturbations_and_no_decode(model, monkeypatch):
 
 def test_future_causality_and_delayed_projection(model, tmp_path):
     video = torch.rand(4, 1, 112, 112) * 2 - 1
-    sample = tmp_path / "case.npz"
+    sample = tmp_path / "evaluation" / "development_active_4nfe" / "case.npz"
     first = evaluate_case(model, video, 42, "active", ablate=True, sample=sample)
     modified = video.clone()
     modified[1:] *= -1

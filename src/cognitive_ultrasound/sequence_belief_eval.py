@@ -29,6 +29,7 @@ def scores(truth, reconstruction, mask):
 def sample_image(path, views):
     from PIL import Image, ImageDraw
 
+    path.parent.mkdir(parents=True, exist_ok=True)
     frames = [("Reference", views["target"]), ("Measured", views["observation"]),
               ("Immediate", views["now"]), ("One-frame late", views["late"])]
     frames += [(f"Particle {i+1}", p) for i, p in enumerate(views["particles"])]
