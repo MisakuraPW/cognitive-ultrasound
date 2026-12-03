@@ -20,12 +20,15 @@ from .sequence_belief_train import apply_stats, calibrate, fit, seed_for, video
 from .speedbench import fingerprint
 
 
-def numbered(folder, pattern):
-    return sorted(folder.glob(pattern), key=lambda p: int(p.name.rsplit("-", 1)[-1]), reverse=True)
+def codec_matches_training_cohort(manifest, cohort):
+    return (manifest["common_cohort"] == cohort["identity"]
+            and manifest["split_sha256"] == cohort["split_sha256"]
+            and all(manifest["cohorts"][role] == cohort["cases"][role] for role in ("train", "development"))
+            and manifest["cohorts"]["test"] == [])
 
 
-def resolve_codec(jobs, cohort, locked=None):
-    folders = [Path(locked)] if locked else numbered(jobs, "bf-core-*")
+def resolve_codec(jobs, cohort, codec_job):
+    folders = [jobs / f"bf-core-{codec_job}"]
     for folder in folders:
         bf = folder / "belief"
         if not all(p.is_file() for p in (folder / "cohort.json", bf / "complete.json", bf / "manifest.json")):
@@ -36,7 +39,7 @@ def resolve_codec(jobs, cohort, locked=None):
         manifest = read_json(bf / "manifest.json")
         if receipt["status"] != "completed" or receipt["cpu_functional"]:
             continue
-        if manifest["cohorts"] != cohort["cases"]:
+        if not codec_matches_training_cohort(manifest, cohort):
             raise ValueError("Formal codec run has a different training cohort")
         codec = bf / "codec" / "best.pt"
         prior = load(bf / "prior" / "last.pt")
@@ -100,9 +103,9 @@ def summarize(records):
     return result
 
 
-def archived_fixed(jobs, cohort, ours):
+def archived_fixed(jobs, cohort, ours, historical_job):
     """Compare only verified per-case fixed-mask results from the existing common bench."""
-    halls = numbered(jobs, "accel-core-test-*")
+    halls = [jobs / f"accel-core-test-{historical_job}"]
     for hall in halls:
         if not (hall / "cohort.json").is_file() or read_json(hall / "cohort.json") != cohort:
             continue
@@ -203,7 +206,7 @@ def run_eval(model, data, jobs, output, cohort, cfg, device, selected_hash, preh
         pairs = [(r, all_modes[rhs][name]) for name, r in all_modes[lhs].items()]
         comparisons[lhs + "_minus_" + rhs] = {
             k: describe([a["now"][k]-b["now"][k] for a,b in pairs], k.endswith("mae")) for k in METRICS}
-    historical = archived_fixed(jobs, cohort, all_modes["test_fixed_4nfe"])
+    historical = archived_fixed(jobs, cohort, all_modes["test_fixed_4nfe"], cfg["historical_job"])
     atomic_json(output / "summary.json", dict(groups=summary, comparisons=comparisons,
                 historical=historical, peak_cuda_bytes=torch.cuda.max_memory_allocated(device),
                 preheat=preheat_description, wait_frames=1, selected_checkpoint_sha256=selected_hash))
@@ -231,7 +234,7 @@ def run(data, jobs, output):
             raise ValueError("Expected official school 1024/128/128 comparison cohort")
         manifest_file = output / "manifest.json"
         previous = read_json(manifest_file) if manifest_file.exists() else None
-        codec, weights = resolve_codec(jobs, cohort, previous["codec"]["folder"] if previous else None)
+        codec, weights = resolve_codec(jobs, cohort, cfg["codec_job"])
         env = environment(device)
         # Timing and exact checkpoint continuation use the same model and runtime class.
         runtime = {k: env[k] for k in ("python", "torch", "numpy", "cuda", "gpu", "cudnn", "driver")}

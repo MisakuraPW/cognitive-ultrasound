@@ -9,7 +9,7 @@ torch = pytest.importorskip("torch")
 from cognitive_ultrasound.fast_belief.runner import checkpoint, restore
 from cognitive_ultrasound.sequence_belief import SequenceFlow, align, choose, crps, fixed_lines, observed
 from cognitive_ultrasound.sequence_belief_eval import evaluate_case
-from cognitive_ultrasound.sequence_belief_run import summarize
+from cognitive_ultrasound.sequence_belief_run import codec_matches_training_cohort, summarize
 from cognitive_ultrasound.sequence_belief_train import fit, train_batch
 
 
@@ -108,3 +108,13 @@ def test_tiny_hdf5_fit_selects_only_the_warm_checkpoint(model, tmp_path):
     best = fit(model, tmp_path, cohort, output, "fixture", cfg, torch.device("cpu"))
     assert best.is_file() and (output / "preheat.pt").is_file()
     assert fit(model, tmp_path, cohort, output, "fixture", cfg, torch.device("cpu")) == best
+
+
+def test_formal_codec_did_not_consume_shared_test():
+    cohort = {"identity": "shared", "split_sha256": "split",
+              "cases": {"train": ["a"], "development": ["b"], "test": ["c"]}}
+    manifest = {"common_cohort": "shared", "split_sha256": "split",
+                "cohorts": {"train": ["a"], "development": ["b"], "test": []}}
+    assert codec_matches_training_cohort(manifest, cohort)
+    manifest["cohorts"]["test"] = cohort["cases"]["test"]
+    assert not codec_matches_training_cohort(manifest, cohort)
