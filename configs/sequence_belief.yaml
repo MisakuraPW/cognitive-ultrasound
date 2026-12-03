@@ -1,0 +1,12 @@
+seed: 20261203
+width: 48
+frames: 8
+batch: 4
+epochs: 30
+preheat_epochs: 2
+lr: 0.0002
+grad_clip: 1.0
+validate_every: 2
+select_cases: 32
+patience: 5
+checkpoint_every: 25

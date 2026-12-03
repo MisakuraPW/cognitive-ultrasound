@@ -13,6 +13,7 @@ usage() {
         '         bf-core-after-ENV_JOB_ID accel-core-test-after-BF_JOB_ID' \
         '         delay-recon delay-recon-resume-JOB_ID' \
         '         flow-env flow-compare flow-compare-after-ENV_JOB_ID flow-compare-resume-JOB_ID' \
+        '         sequence-belief sequence-belief-resume-JOB_ID' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -69,7 +70,7 @@ case ${1:-help} in
                            --cpus-per-task=3 --gres=gpu:1)
                 ;;
             bf-smoke|bf-train|seqdiff-smoke|seqdiff-train|seqdiff-resume-*|accel-compare|\
-            bf-core|seqdiff-core|bf-core-resume-*|seqdiff-core-resume-*|accel-core-test|delay-recon|delay-recon-resume-*|flow-compare|flow-compare-resume-*)
+            bf-core|seqdiff-core|bf-core-resume-*|seqdiff-core-resume-*|accel-core-test|delay-recon|delay-recon-resume-*|flow-compare|flow-compare-resume-*|sequence-belief|sequence-belief-resume-*)
                 partition=${3:-gpu-L20}
                 if [[ $task == flow-compare* ]]; then partition=${3:-gpu-A6000}; fi
                 log_dir="$root/jobs/acceleration"
@@ -79,6 +80,7 @@ case ${1:-help} in
                 if [[ $task == accel-core-test ]]; then wall=10:00:00; fi
                 if [[ $task == delay-recon* ]]; then wall=12:00:00; fi
                 if [[ $task == flow-compare* ]]; then wall=12:00:00; fi
+                if [[ $task == sequence-belief* ]]; then wall=12:00:00; fi
                 resources=(--time="$wall" --nodes=1 --ntasks-per-node=1
                            --cpus-per-task=3 --gres=gpu:1)
                 ;;
@@ -98,7 +100,7 @@ case ${1:-help} in
         # Some GPU compute nodes have no Git. Record checkout revisions at submission.
         job_args=("$(git -C "$repo" rev-parse --verify HEAD)")
         if [[ $task == *-resume-* ]]; then
-            if [[ ! $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare)-resume-([1-9][0-9]*)$ ]]; then
+            if [[ ! $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief)-resume-([1-9][0-9]*)$ ]]; then
                 usage >&2; exit 2
             fi
             original=${BASH_REMATCH[1]}
@@ -112,6 +114,7 @@ case ${1:-help} in
             state=vivit/training_state.json
             if [[ $original == bf-core ]]; then state=belief/codec/last.pt; fi
             if [[ $original == delay-recon || $original == flow-compare ]]; then state=manifest.json; fi
+            if [[ $original == sequence-belief ]]; then state=manifest.json; fi
             [[ -s $folder/revision.txt && -s $folder/$state ]] || {
                 printf 'No committed state for %s\n' "$prior" >&2
                 exit 2
@@ -131,7 +134,7 @@ case ${1:-help} in
                 exit 2
             fi
         fi
-        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* ]]; then
+        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* || $task == sequence-belief* ]]; then
             # Version lookup reads shared files only. Reject an unusable runtime before queuing.
             if command -v module >/dev/null; then module load cuda-12.8; fi
             env_dir=${CASL_SEU_ENV:-$root/envs/casl}

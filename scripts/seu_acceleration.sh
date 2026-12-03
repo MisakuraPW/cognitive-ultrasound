@@ -37,7 +37,7 @@ if [[ $(pwd -P) != "$checkout" ]]; then
 fi
 out="$root/jobs/acceleration/$task-$SLURM_JOB_ID"
 if [[ $task == *-resume-* ]]; then
-    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare)-resume-([1-9][0-9]*)$ ]]
+    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief)-resume-([1-9][0-9]*)$ ]]
     original=${BASH_REMATCH[1]}
     prior=${BASH_REMATCH[2]}
     if [[ $original == seqdiff ]]; then original=seqdiff-train; fi
@@ -76,7 +76,7 @@ if [[ $task == delay-recon* ]]; then
 fi
 
 torch_python=$jax_python
-if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test ]]; then
+if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* ]]; then
     torch_python=
     for candidate in "${CASL_SEU_TORCH_PYTHON:-}" "$root/envs/fast-belief/bin/python" "$jax_python"; do
         [[ -n $candidate && -x $candidate ]] || continue
@@ -90,6 +90,12 @@ if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test ]]; th
         module avail 2>&1 | awk '/[Tt]orch|[Cc]ontainer|[Aa]pptainer/{print}' || true
         exit 2
     fi
+fi
+
+if [[ $task == sequence-belief* ]]; then
+    if [[ $task == sequence-belief ]]; then printf '%s\n' "$revision" > "$out/revision.txt"; fi
+    exec env -u LD_LIBRARY_PATH "$torch_python" -u -m cognitive_ultrasound.sequence_belief_run \
+        --data "$data" --jobs "$root/jobs/acceleration" --output "$out"
 fi
 
 if [[ $task != *-resume-* ]]; then
