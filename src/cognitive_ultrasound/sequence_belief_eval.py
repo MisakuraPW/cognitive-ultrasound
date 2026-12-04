@@ -51,7 +51,7 @@ def sample_image(path, views):
 
 @torch.no_grad()
 def evaluate_case(model, sequence, seed, policy, steps=4, ablate=False, sample=None, full=True,
-                  noise_source=False):
+                  noise_source=False, reset_at=None, paired_steps=None):
     device = sequence.device
     rng = torch.Generator(device=device).manual_seed(seed)
     history = None
@@ -64,7 +64,10 @@ def evaluate_case(model, sequence, seed, policy, steps=4, ablate=False, sample=N
         t0 = time.perf_counter()
         measured, mask = observed(frame[None], action)
         noise = torch.randn((1, PARTICLES, 3, model.channels, 28, 28), generator=rng, device=device)
-        source, condition = model.conditioned(measured, mask, history, noise, i == 0 or noise_source, i > 0)
+        reset = i == 0 or i == reset_at
+        source, condition = model.conditioned(
+            measured, mask, None if reset else history, noise, reset or noise_source, i > 0,
+        )
         state = model.integrate(source, condition, steps)
         active = forecasts = dispersion = None
         if full or policy == "active":
@@ -102,6 +105,13 @@ def evaluate_case(model, sequence, seed, policy, steps=4, ablate=False, sample=N
                        next_lines=line_ids, action_s=action_seconds, display_s=display_seconds,
                        now=scores(frame[None], now, mask), mean=scores(frame[None], mean, mask),
                        pre_projection_observed_mae=float((raw - measured).abs()[mask].mean()))
+            if paired_steps is not None and i in (target_index, len(sequence)-1):
+                branch = model.integrate(source, condition, paired_steps)
+                branch_image = model.decode(branch, 1)[:, 0]
+                row["same_state_steps"] = {
+                    "steps": paired_steps,
+                    "quality": scores(frame[None], torch.where(mask, measured, branch_image), mask),
+                }
             if late is not None:
                 rows[-1]["late"] = scores(prior_truth, late[1], prior_mask)
                 rows[-1]["late_mean"] = scores(prior_truth, late[2], prior_mask)

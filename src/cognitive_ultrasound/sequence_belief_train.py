@@ -108,12 +108,12 @@ def train_batch(model, optimizer, clips, rng, active_clip, noise_clip, warm, gra
                 rollout_nfe=4 * (frames - 1) if warm else 0, supervision_nfe=frames)
 
 
-def validate(model, data, names, device, cap, seed):
+def validate(model, data, names, device, cap, seed, steps=4):
     model.eval()
     with torch.no_grad():
         return float(np.mean([
             evaluate_case(model, video(data, "development", n, device, cap), seed_for(seed, n),
-                          "fixed", full=False)["now"]["unobserved_mae"]
+                          "fixed", steps, full=False)["now"]["unobserved_mae"]
             for n in names
         ]))
 

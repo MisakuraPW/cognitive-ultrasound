@@ -76,7 +76,7 @@ if [[ $task == delay-recon* ]]; then
 fi
 
 torch_python=$jax_python
-if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* ]]; then
+if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* ]]; then
     torch_python=
     for candidate in "${CASL_SEU_TORCH_PYTHON:-}" "$root/envs/fast-belief/bin/python" "$jax_python"; do
         [[ -n $candidate && -x $candidate ]] || continue
@@ -90,6 +90,15 @@ if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $ta
         module avail 2>&1 | awk '/[Tt]orch|[Cc]ontainer|[Aa]pptainer/{print}' || true
         exit 2
     fi
+fi
+
+if [[ $task == transfer-* || $task == drift-* ]]; then
+    printf '%s\n' "$revision" > "$out/revision.txt"
+    assets="$root/external/echolvfm-linear"
+    export PYTHONNOUSERSITE=1
+    export PYTHONPATH="$assets/dependencies:$PYTHONPATH"
+    exec env -u LD_LIBRARY_PATH "$torch_python" -u -m cognitive_ultrasound.sequence_transfer_run "$task" \
+        --assets "$assets" --data "$data" --jobs "$root/jobs/acceleration" --output "$out"
 fi
 
 if [[ $task == sequence-belief* ]]; then

@@ -15,6 +15,8 @@ usage() {
         '         flow-env flow-compare flow-compare-after-ENV_JOB_ID flow-compare-resume-JOB_ID' \
         '         sequence-belief sequence-belief-resume-JOB_ID' \
         '         echolvfm-assets' \
+        '         transfer-pretrained[-after-ASSET_ID] transfer-random[-after-ASSET_ID]' \
+        '         drift-{control,long,residual,adaptive,combined}-PRETRAINED_ID-RANDOM_ID' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -25,12 +27,13 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
-        if [[ $task =~ ^(bf-core|accel-core-test|flow-compare)-after-([1-9][0-9]*)$ ]]; then
+        if [[ $task =~ ^(bf-core|accel-core-test|flow-compare|transfer-pretrained|transfer-random)-after-([1-9][0-9]*)$ ]]; then
             task=${BASH_REMATCH[1]}
             parent_id=${BASH_REMATCH[2]}
             case $task in
                 bf-core) parent_name=casl-bf-env ;;
                 flow-compare) parent_name=casl-flow-env ;;
+                transfer-*) parent_name=casl-echolvfm-assets ;;
                 *) parent_name=casl-bf-core ;;
             esac
             history=$(sacct -X -u "$(id -un)" -j "$parent_id" -nP --format=JobIDRaw,JobName%32,State)
@@ -48,6 +51,26 @@ case ${1:-help} in
                     exit 2
                     ;;
             esac
+        fi
+        if [[ $task =~ ^drift-(control|long|residual|adaptive|combined)-([1-9][0-9]*)-([1-9][0-9]*)$ ]]; then
+            active=()
+            parents=("${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+            names=(casl-transfer-pretrained casl-transfer-random)
+            for i in 0 1; do
+                parent_id=${parents[i]}
+                prefix="$parent_id|${names[i]}|"
+                history=$(sacct -X -u "$(id -un)" -j "$parent_id" -nP --format=JobIDRaw,JobName%64,State)
+                case $history in
+                    "${prefix}COMPLETED") ;;
+                    "${prefix}RUNNING"|"${prefix}PENDING"|"${prefix}CONFIGURING"|"${prefix}COMPLETING")
+                        active+=("$parent_id") ;;
+                    *) printf 'Missing viable parent %s for %s\n' "${names[i]}" "$task" >&2; exit 2 ;;
+                esac
+            done
+            if (( ${#active[@]} )); then
+                ids=$(IFS=:; printf '%s' "${active[*]}")
+                dependency=(--dependency="afterok:$ids" --kill-on-invalid-dep=yes)
+            fi
         fi
         log_dir="$root/jobs/acceptance"
         case $task in
@@ -68,6 +91,19 @@ case ${1:-help} in
             gpu-smoke)
                 partition=${3:-gpu-L20}
                 resources=(--time=00:30:00 --nodes=1 --ntasks-per-node=1
+                           --cpus-per-task=3 --gres=gpu:1)
+                ;;
+            transfer-pretrained|transfer-random|drift-*)
+                [[ ${3:-} == gpu-* ]] || { echo 'Explicit GPU partition required' >&2; exit 2; }
+                if [[ $task == drift-* && ! $task =~ ^drift-(control|long|residual|adaptive|combined)-[1-9][0-9]*-[1-9][0-9]*$ ]]; then
+                    usage >&2; exit 2
+                fi
+                if [[ $task == transfer-* && ${#dependency[@]} == 0 ]]; then
+                    [[ -s $root/external/echolvfm-linear/ready ]] || { echo 'EchoLVFM assets not yet verified' >&2; exit 2; }
+                fi
+                partition=$3
+                log_dir="$root/jobs/acceleration"
+                resources=(--time=12:00:00 --nodes=1 --ntasks-per-node=1
                            --cpus-per-task=3 --gres=gpu:1)
                 ;;
             bf-smoke|bf-train|seqdiff-smoke|seqdiff-train|seqdiff-resume-*|accel-compare|\
@@ -135,7 +171,7 @@ case ${1:-help} in
                 exit 2
             fi
         fi
-        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* || $task == sequence-belief* ]]; then
+        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* || $task == sequence-belief* || $task == transfer-* || $task == drift-* ]]; then
             # Version lookup reads shared files only. Reject an unusable runtime before queuing.
             if command -v module >/dev/null; then module load cuda-12.8; fi
             env_dir=${CASL_SEU_ENV:-$root/envs/casl}
