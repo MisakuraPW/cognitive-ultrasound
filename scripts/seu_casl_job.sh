@@ -36,6 +36,10 @@ check_layout() {
 }
 
 case $task in
+    echolvfm-assets)
+        export PYTHONPATH="$PWD/src"
+        exec bash scripts/seu_echolvfm_assets.sh "$root"
+        ;;
     flow-env)
         exec bash scripts/seu_flow_env.sh "$root"
         ;;

@@ -14,6 +14,7 @@ usage() {
         '         delay-recon delay-recon-resume-JOB_ID' \
         '         flow-env flow-compare flow-compare-after-ENV_JOB_ID flow-compare-resume-JOB_ID' \
         '         sequence-belief sequence-belief-resume-JOB_ID' \
+        '         echolvfm-assets' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -59,7 +60,7 @@ case ${1:-help} in
                 partition=${3:-6126-24C-192G}
                 resources=(--time=00:20:00 --cpus-per-task=2)
                 ;;
-            bf-env|flow-env)
+            bf-env|flow-env|echolvfm-assets)
                 partition=${3:-6126-24C-192G}
                 log_dir="$root/jobs/acceleration"
                 resources=(--time=00:45:00 --cpus-per-task=2)
