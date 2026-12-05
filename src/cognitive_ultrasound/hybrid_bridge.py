@@ -117,6 +117,7 @@ def fit(model, bridge, data, locked, output, checksum, device):
         ):
             raise ValueError("Handoff checkpoint does not match the locked run")
         bridge.load_state_dict(load(path, device)["model"], strict=True)
+        emit("HYBRID_HANDOFF_REUSED", epoch=receipt["selected_epoch"], sha256=receipt["sha256"])
         return
     training, validation = [train_cache(model, data, output, role, locked["cases"][role], device)
                             for role in ("train", "development")]
@@ -195,6 +196,18 @@ def acquire(model, bridge, frames, cold, name, device):
                 seed=seed_for(SEED, name, "acquisition"), casl_seed=cold["seed"])
 
 
+def acquire_case(model, bridge, frames, cold_path, name, device, *, audit):
+    with np.load(cold_path, allow_pickle=False) as cold:
+        value = acquire(model, bridge, frames, cold, name, device)
+        if audit:
+            # Perturb unmeasured pixels while holding the cold state and random seed fixed.
+            changed = np.where(value["mask"][:, None, :, None], frames, -frames)
+            again = acquire(model, bridge, changed, cold, name, device)
+            if not all(np.array_equal(again[k], value[k]) for k in ("mask", "measurement")):
+                raise AssertionError("Acquisition depended on an unacquired pixel")
+    return value
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("stage", choices=("fit-pilot", "acquire"))
@@ -215,14 +228,8 @@ def main():
         if path.is_file():
             continue
         frames = truth(a.data, role, name, PILOT_FRAMES if role == "development" else 64)
-        with np.load(case_file(a.output / "cold", role, name), allow_pickle=False) as cold:
-            value = acquire(model, bridge, frames, cold, name, device)
-        if role == "development":
-            # Perturb everything after frame zero except measurements actually acquired.
-            changed = np.where(value["mask"][:, None, :, None], frames, -frames)
-            again = acquire(model, bridge, changed, cold, name, device)
-            if not all(np.array_equal(again[k], value[k]) for k in ("mask", "measurement")):
-                raise AssertionError("Acquisition depended on an unacquired pixel")
+        value = acquire_case(model, bridge, frames, case_file(a.output / "cold", role, name),
+                             name, device, audit=role == "development")
         atomic_npz(path, **value)
         if i == 0 or (i+1) % 16 == 0 or i+1 == len(names):
             emit("HYBRID_ACQUIRED", role=role, completed=i+1, total=len(names))

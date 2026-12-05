@@ -17,7 +17,7 @@ usage() {
         '         echolvfm-assets' \
         '         transfer-pretrained[-after-ASSET_ID] transfer-random[-after-ASSET_ID]' \
         '         drift-{control,long,residual,adaptive,combined}-PRETRAINED_ID-RANDOM_ID' \
-        '         casl-flow-handoff casl-flow-handoff-resume-JOB_ID' \
+        '         casl-flow-handoff casl-flow-handoff-resume-JOB_ID casl-flow-handoff-reuse-JOB_ID' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -94,7 +94,7 @@ case ${1:-help} in
                 resources=(--time=00:30:00 --nodes=1 --ntasks-per-node=1
                            --cpus-per-task=3 --gres=gpu:1)
                 ;;
-            transfer-pretrained|transfer-random|drift-*|casl-flow-handoff|casl-flow-handoff-resume-*)
+            transfer-pretrained|transfer-random|drift-*|casl-flow-handoff|casl-flow-handoff-resume-*|casl-flow-handoff-reuse-*)
                 [[ ${3:-} == gpu-* ]] || { echo 'Explicit GPU partition required' >&2; exit 2; }
                 if [[ $task == drift-* && ! $task =~ ^drift-(control|long|residual|adaptive|combined)-[1-9][0-9]*-[1-9][0-9]*$ ]]; then
                     usage >&2; exit 2
@@ -137,6 +137,17 @@ case ${1:-help} in
         fi
         # Some GPU compute nodes have no Git. Record checkout revisions at submission.
         job_args=("$(git -C "$repo" rev-parse --verify HEAD)")
+        if [[ $task == casl-flow-handoff-reuse-* ]]; then
+            [[ $task =~ ^casl-flow-handoff-reuse-([1-9][0-9]*)$ ]] || { usage >&2; exit 2; }
+            parent=${BASH_REMATCH[1]}
+            folder="$log_dir/casl-flow-handoff-$parent"
+            history=$(sacct -X -u "$(id -un)" -j "$parent" -nP --format=JobIDRaw,JobName%64,State)
+            case $history in
+                "$parent|casl-casl-flow-handoff|FAILED"|"$parent|casl-casl-flow-handoff|TIMEOUT") ;;
+                *) echo 'Expected an interrupted handoff job owned by this account' >&2; exit 2 ;;
+            esac
+            [[ -s $folder/manifest.json && -s $folder/handoff.json && -s $folder/handoff.pt && -d $folder/cold ]]
+        fi
         if [[ $task == *-resume-* ]]; then
             if [[ ! $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff)-resume-([1-9][0-9]*)$ ]]; then
                 usage >&2; exit 2

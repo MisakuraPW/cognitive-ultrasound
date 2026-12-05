@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from cognitive_ultrasound import hybrid_casl
-from cognitive_ultrasound.hybrid_bridge import Handoff, acquire, loss
+from cognitive_ultrasound.hybrid_bridge import Handoff, acquire, acquire_case, loss
 from cognitive_ultrasound.hybrid_casl import replay
 from cognitive_ultrasound.hybrid_contract import rotation, sample
 from cognitive_ultrasound.sequence_drift import LocalDriftFlow
@@ -51,7 +51,7 @@ def cold_for(frames):
                 prediction=frames[0].copy(), seed=31, valid=np.array([False,False,True]))
 
 
-def test_acquire_discards_unseen_pixels_and_commits_before_the_frame(monkeypatch):
+def test_acquire_discards_unseen_pixels_and_commits_before_the_frame(monkeypatch, tmp_path):
     torch.set_num_threads(2)
     torch.manual_seed(18)
     rng = np.random.default_rng(36)
@@ -62,7 +62,9 @@ def test_acquire_discards_unseen_pixels_and_commits_before_the_frame(monkeypatch
     monkeypatch.setattr(model.codec.decoder, "forward", lambda *_: pytest.fail("Unexpected full image decode"))
     bridge = Handoff()
     device = torch.device("cpu")
-    values = acquire(model, bridge, frames, original, "case", device)
+    archive = tmp_path / "cold.npz"
+    np.savez(archive, **original)
+    values = acquire_case(model, bridge, frames, archive, "case", device, audit=True)
     action, y = values["mask"], values["measurement"]
     np.testing.assert_array_equal(y, np.where(action[:,None,:,None], frames, 0))
     changed = np.where(action[:,None,:,None], frames, -frames)

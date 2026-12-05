@@ -45,10 +45,24 @@ if [[ $task == *-resume-* ]]; then
     [[ $(cat "$out/revision.txt") == "$revision" ]]
     if [[ $original == casl-flow-handoff ]]; then task=$original; fi
 else
+    if [[ $task == casl-flow-handoff-reuse-* ]]; then out="$root/jobs/acceleration/casl-flow-handoff-$SLURM_JOB_ID"; fi
     mkdir -p -- "$out"
 fi
 exec 8>"$out/.job.lock"
 flock -n 8
+if [[ $task =~ ^casl-flow-handoff-reuse-([1-9][0-9]*)$ ]]; then
+    parent=${BASH_REMATCH[1]}
+    prior="$root/jobs/acceleration/casl-flow-handoff-$parent"
+    [[ -d $prior/cold && -s $prior/handoff.json && -s $prior/handoff.pt && -s $prior/manifest.json ]]
+    # Separate directories keep new writes in this job. Existing immutable files share disk blocks.
+    if [[ ! -f $out/reused_from_job.txt ]]; then
+        cp -al -- "$prior/cold" "$out/"
+        cp -a -- "$prior/manifest.json" "$prior/handoff.json" "$prior/handoff.pt" "$out/"
+        printf '%s\n' "$parent" > "$out/reused_from_job.txt"
+    fi
+    [[ $(cat "$out/reused_from_job.txt") == "$parent" ]]
+    task=casl-flow-handoff
+fi
 benchmark="$out/benchmark"
 if [[ $task == *-resume-* && -d $benchmark ]]; then
     # Benchmark identity includes the physical GPU. Keep the old attempt intact.
