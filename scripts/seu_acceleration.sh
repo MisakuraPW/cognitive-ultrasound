@@ -37,12 +37,13 @@ if [[ $(pwd -P) != "$checkout" ]]; then
 fi
 out="$root/jobs/acceleration/$task-$SLURM_JOB_ID"
 if [[ $task == *-resume-* ]]; then
-    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief)-resume-([1-9][0-9]*)$ ]]
+    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff)-resume-([1-9][0-9]*)$ ]]
     original=${BASH_REMATCH[1]}
     prior=${BASH_REMATCH[2]}
     if [[ $original == seqdiff ]]; then original=seqdiff-train; fi
     out="$root/jobs/acceleration/$original-$prior"
     [[ $(cat "$out/revision.txt") == "$revision" ]]
+    if [[ $original == casl-flow-handoff ]]; then task=$original; fi
 else
     mkdir -p -- "$out"
 fi
@@ -76,7 +77,7 @@ if [[ $task == delay-recon* ]]; then
 fi
 
 torch_python=$jax_python
-if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* ]]; then
+if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff ]]; then
     torch_python=
     for candidate in "${CASL_SEU_TORCH_PYTHON:-}" "$root/envs/fast-belief/bin/python" "$jax_python"; do
         [[ -n $candidate && -x $candidate ]] || continue
@@ -90,6 +91,22 @@ if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $ta
         module avail 2>&1 | awk '/[Tt]orch|[Cc]ontainer|[Aa]pptainer/{print}' || true
         exit 2
     fi
+fi
+
+if [[ $task == casl-flow-handoff ]]; then
+    printf '%s\n' "$revision" > "$out/revision.txt"
+    assets="$root/external/echolvfm-linear"
+    test -s "$assets/ready"
+    shared=(--data "$data" --jobs "$root/jobs/acceleration" --output "$out")
+    official=("$jax_python" -u -m cognitive_ultrasound.hybrid_casl)
+    flow=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "PYTHONPATH=$assets/dependencies:$PYTHONPATH"
+          "$torch_python" -u -m cognitive_ultrasound.hybrid_bridge)
+    checkpoint=(--checkpoint "$PWD/checkpoints/official")
+    "${official[@]}" prepare "${shared[@]}" "${checkpoint[@]}"
+    "${flow[@]}" fit-pilot "${shared[@]}" --assets "$assets"
+    "${official[@]}" verify-pilot "${shared[@]}" "${checkpoint[@]}"
+    "${flow[@]}" acquire "${shared[@]}" --assets "$assets"
+    exec "${official[@]}" report "${shared[@]}" "${checkpoint[@]}"
 fi
 
 if [[ $task == transfer-* || $task == drift-* ]]; then

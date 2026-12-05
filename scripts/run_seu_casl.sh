@@ -17,6 +17,7 @@ usage() {
         '         echolvfm-assets' \
         '         transfer-pretrained[-after-ASSET_ID] transfer-random[-after-ASSET_ID]' \
         '         drift-{control,long,residual,adaptive,combined}-PRETRAINED_ID-RANDOM_ID' \
+        '         casl-flow-handoff casl-flow-handoff-resume-JOB_ID' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -93,7 +94,7 @@ case ${1:-help} in
                 resources=(--time=00:30:00 --nodes=1 --ntasks-per-node=1
                            --cpus-per-task=3 --gres=gpu:1)
                 ;;
-            transfer-pretrained|transfer-random|drift-*)
+            transfer-pretrained|transfer-random|drift-*|casl-flow-handoff|casl-flow-handoff-resume-*)
                 [[ ${3:-} == gpu-* ]] || { echo 'Explicit GPU partition required' >&2; exit 2; }
                 if [[ $task == drift-* && ! $task =~ ^drift-(control|long|residual|adaptive|combined)-[1-9][0-9]*-[1-9][0-9]*$ ]]; then
                     usage >&2; exit 2
@@ -137,7 +138,7 @@ case ${1:-help} in
         # Some GPU compute nodes have no Git. Record checkout revisions at submission.
         job_args=("$(git -C "$repo" rev-parse --verify HEAD)")
         if [[ $task == *-resume-* ]]; then
-            if [[ ! $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief)-resume-([1-9][0-9]*)$ ]]; then
+            if [[ ! $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff)-resume-([1-9][0-9]*)$ ]]; then
                 usage >&2; exit 2
             fi
             original=${BASH_REMATCH[1]}
@@ -152,6 +153,10 @@ case ${1:-help} in
             if [[ $original == bf-core ]]; then state=belief/codec/last.pt; fi
             if [[ $original == delay-recon || $original == flow-compare ]]; then state=manifest.json; fi
             if [[ $original == sequence-belief ]]; then state=manifest.json; fi
+            if [[ $original == casl-flow-handoff ]]; then
+                state=manifest.json
+                [[ ! -e $folder/complete.json ]] || { echo 'Hybrid job is already complete' >&2; exit 2; }
+            fi
             [[ -s $folder/revision.txt && -s $folder/$state ]] || {
                 printf 'No committed state for %s\n' "$prior" >&2
                 exit 2
@@ -171,7 +176,7 @@ case ${1:-help} in
                 exit 2
             fi
         fi
-        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* || $task == sequence-belief* || $task == transfer-* || $task == drift-* ]]; then
+        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff* ]]; then
             # Version lookup reads shared files only. Reject an unusable runtime before queuing.
             if command -v module >/dev/null; then module load cuda-12.8; fi
             env_dir=${CASL_SEU_ENV:-$root/envs/casl}
