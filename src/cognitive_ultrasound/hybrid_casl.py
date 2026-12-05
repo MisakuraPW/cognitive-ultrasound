@@ -19,7 +19,7 @@ from .speedbench import fingerprint, measurements, statistics
 
 class Official:
     def __init__(self, checkpoint):
-        self.adapter = Adapter(dict(CONFIG, checkpoint=checkpoint))
+        self.adapter = Adapter(dict(CONFIG, checkpoint=str(checkpoint)))
         self.jax = self.adapter.jax
         self.jax.config.update("jax_default_matmul_precision", "highest")
 

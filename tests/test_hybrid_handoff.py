@@ -1,11 +1,26 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import torch
 
+from cognitive_ultrasound import hybrid_casl
 from cognitive_ultrasound.hybrid_bridge import Handoff, acquire, loss
 from cognitive_ultrasound.hybrid_casl import replay
 from cognitive_ultrasound.hybrid_contract import rotation, sample
 from cognitive_ultrasound.sequence_drift import LocalDriftFlow
+
+
+def test_official_accepts_cli_path_and_passes_string_preset(tmp_path, monkeypatch):
+    def build(config):
+        assert type(config["checkpoint"]) is str
+        assert config["checkpoint"] == str(tmp_path)
+        return SimpleNamespace(jax=SimpleNamespace(
+            config=SimpleNamespace(update=lambda *_: None),
+        ))
+
+    monkeypatch.setattr(hybrid_casl, "Adapter", build)
+    hybrid_casl.Official(tmp_path)
 
 
 def test_handoff_keeps_parent_means_and_only_bridge_gets_gradients():
