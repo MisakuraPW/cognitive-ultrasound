@@ -37,13 +37,13 @@ if [[ $(pwd -P) != "$checkout" ]]; then
 fi
 out="$root/jobs/acceleration/$task-$SLURM_JOB_ID"
 if [[ $task == *-resume-* ]]; then
-    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff)-resume-([1-9][0-9]*)$ ]]
+    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff|flow-attribution)-resume-([1-9][0-9]*)$ ]]
     original=${BASH_REMATCH[1]}
     prior=${BASH_REMATCH[2]}
     if [[ $original == seqdiff ]]; then original=seqdiff-train; fi
     out="$root/jobs/acceleration/$original-$prior"
     [[ $(cat "$out/revision.txt") == "$revision" ]]
-    if [[ $original == casl-flow-handoff ]]; then task=$original; fi
+    if [[ $original == casl-flow-handoff || $original == flow-attribution ]]; then task=$original; fi
 else
     if [[ $task == casl-flow-handoff-reuse-* ]]; then out="$root/jobs/acceleration/casl-flow-handoff-$SLURM_JOB_ID"; fi
     mkdir -p -- "$out"
@@ -91,7 +91,7 @@ if [[ $task == delay-recon* ]]; then
 fi
 
 torch_python=$jax_python
-if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff ]]; then
+if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff || $task == flow-attribution ]]; then
     torch_python=
     for candidate in "${CASL_SEU_TORCH_PYTHON:-}" "$root/envs/fast-belief/bin/python" "$jax_python"; do
         [[ -n $candidate && -x $candidate ]] || continue
@@ -105,6 +105,24 @@ if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $ta
         module avail 2>&1 | awk '/[Tt]orch|[Cc]ontainer|[Aa]pptainer/{print}' || true
         exit 2
     fi
+fi
+
+if [[ $task == flow-attribution ]]; then
+    printf '%s\n' "$revision" > "$out/revision.txt"
+    export CASL_ATTRIBUTION_TIMING_ID="$SLURM_JOB_ID"
+    assets="$root/external/echolvfm-linear"
+    test -s "$assets/ready"
+    args=(--data "$data" --jobs "$root/jobs/acceleration" --output "$out")
+    official=("$jax_python" -u -m cognitive_ultrasound.flow_attribution_casl)
+    torch_run=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "PYTHONPATH=$assets/dependencies:$PYTHONPATH" "$torch_python" -u -m)
+    checkpoint=(--checkpoint "$PWD/checkpoints/official")
+    "${official[@]}" prepare "${args[@]}" "${checkpoint[@]}"
+    "${torch_run[@]}" cognitive_ultrasound.flow_attribution_speed "${args[@]}" --assets "$assets"
+    "${torch_run[@]}" cognitive_ultrasound.flow_attribution_torch probe "${args[@]}" --assets "$assets"
+    "${official[@]}" branches "${args[@]}" "${checkpoint[@]}"
+    "${torch_run[@]}" cognitive_ultrasound.flow_attribution_torch close "${args[@]}" --assets "$assets"
+    "${official[@]}" closed "${args[@]}" "${checkpoint[@]}"
+    exec "$jax_python" -u -m cognitive_ultrasound.flow_attribution "$out"
 fi
 
 if [[ $task == casl-flow-handoff ]]; then
