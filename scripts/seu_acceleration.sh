@@ -13,6 +13,7 @@ if [[ -z $revision ]]; then
 fi
 [[ $revision =~ ^[a-f0-9]{40}$ ]] || { echo 'Missing full submission revision' >&2; exit 2; }
 checkout="$root/runtime/acceleration-revisions/$revision"
+if [[ $task == flow-student-* ]]; then checkout="$root/runtime/acceleration-revisions/student-$revision"; fi
 if [[ $(pwd -P) != "$checkout" ]]; then
     repo=$(pwd -P)
     mkdir -p -- "${checkout%/*}"
@@ -22,10 +23,15 @@ if [[ $(pwd -P) != "$checkout" ]]; then
             git worktree add --detach "$checkout" "$revision"
         fi
         [[ $(git -C "$checkout" rev-parse --verify HEAD) == "$revision" ]]
+        vendor="$repo/vendor/casl"
+        if [[ $task == flow-student-* ]]; then
+            vendor=$(bash "$checkout/scripts/seu_student.sh" vendor "$root" "$repo")
+        fi
         if [[ ! -L $checkout/vendor/casl ]]; then
             if [[ -d $checkout/vendor/casl ]]; then rmdir "$checkout/vendor/casl"; fi
-            ln -s "$repo/vendor/casl" "$checkout/vendor/casl"
+            ln -s "$vendor" "$checkout/vendor/casl"
         fi
+        if [[ $task == flow-student-* ]]; then [[ $(readlink "$checkout/vendor/casl") == "$vendor" ]]; fi
         if [[ ! -L $checkout/checkpoints/official ]]; then
             ln -s "$repo/checkpoints/official" "$checkout/checkpoints/official"
         fi
@@ -37,13 +43,13 @@ if [[ $(pwd -P) != "$checkout" ]]; then
 fi
 out="$root/jobs/acceleration/$task-$SLURM_JOB_ID"
 if [[ $task == *-resume-* ]]; then
-    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff|flow-attribution)-resume-([1-9][0-9]*)$ ]]
+    [[ $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff|flow-attribution|flow-student-[a-z0-9-]+)-resume-([1-9][0-9]*)$ ]]
     original=${BASH_REMATCH[1]}
     prior=${BASH_REMATCH[2]}
     if [[ $original == seqdiff ]]; then original=seqdiff-train; fi
     out="$root/jobs/acceleration/$original-$prior"
     [[ $(cat "$out/revision.txt") == "$revision" ]]
-    if [[ $original == casl-flow-handoff || $original == flow-attribution ]]; then task=$original; fi
+    if [[ $original == casl-flow-handoff || $original == flow-attribution || $original == flow-student-* ]]; then task=$original; fi
 else
     if [[ $task == casl-flow-handoff-reuse-* ]]; then out="$root/jobs/acceleration/casl-flow-handoff-$SLURM_JOB_ID"; fi
     mkdir -p -- "$out"
@@ -91,7 +97,7 @@ if [[ $task == delay-recon* ]]; then
 fi
 
 torch_python=$jax_python
-if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff || $task == flow-attribution ]]; then
+if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff || $task == flow-attribution || ( $task == flow-student-* && $task != flow-student-teacher ) ]]; then
     torch_python=
     for candidate in "${CASL_SEU_TORCH_PYTHON:-}" "$root/envs/fast-belief/bin/python" "$jax_python"; do
         [[ -n $candidate && -x $candidate ]] || continue
@@ -105,6 +111,11 @@ if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $ta
         module avail 2>&1 | awk '/[Tt]orch|[Cc]ontainer|[Aa]pptainer/{print}' || true
         exit 2
     fi
+fi
+
+if [[ $task == flow-student-* ]]; then
+    printf '%s\n' "$revision" > "$out/revision.txt"
+    exec bash scripts/seu_student.sh "$task" "$root" "$data" "$jax_python" "$torch_python" "$out"
 fi
 
 if [[ $task == flow-attribution ]]; then

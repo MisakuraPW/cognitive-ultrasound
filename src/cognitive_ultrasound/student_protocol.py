@@ -1,0 +1,397 @@
+"""Immutable data, cache receipts and predeclared shortlisting for student selection."""
+
+import argparse
+import io
+import json
+from pathlib import Path
+import tarfile
+
+import h5py
+import numpy as np
+
+from .acceleration_cohort import FOLDS
+from .hybrid_contract import cohort, official_seed, truth
+from .preparation.common import atomic_json, atomic_replace, digest, read_json
+from .provenance import sha256
+from .speedbench import fingerprint, statistics
+
+CANDIDATES = tuple(
+    f"{family}-{size}" for family in "abc" for size in ("small", "large")
+)
+MILESTONES = (25, 50, 75, 100)
+COLD_JOB = 1918945
+ATTRIBUTION_JOB = 1929512
+TRAIN_FRAMES = 45599
+RNG_SEED = 4071
+GRADIENT_FRAMES = 8
+METRICS = ("psnr", "ssim", "unobserved_mae")
+
+
+def role(group):
+    return "train" if group == "train" else "development"
+
+
+def frames_for(data, group, name):
+    # The cap cannot truncate any supported EchoNet AVI.
+    return truth(data, role(group), name, 64 if group == "develop" else 2**31 - 1)
+
+
+def identity(data, checkpoint, source):
+    locked = cohort()
+    cases = dict(
+        train=locked["cases"]["train"][:256],
+        develop=locked["cases"]["development"][40:72],
+        confirm=locked["cases"]["development"][72:104],
+    )
+    if locked["seed"] != 20261126 or tuple(map(len, cases.values())) != (256, 32, 32):
+        raise ValueError("Unexpected locked cohort")
+    if set(cases["develop"]) & set(cases["confirm"]) or (
+        set(locked["cases"]["test"]) & set(sum(cases.values(), []))
+    ):
+        raise ValueError("Development, confirmation and official test roles overlap")
+    archived = read_json(source / "manifest.json")
+    weights = {
+        f.relative_to(checkpoint).as_posix(): sha256(f)
+        for f in checkpoint.rglob("*")
+        if f.is_file()
+    }
+    source_receipt = read_json(source / "complete.json")
+    prior_summary = sha256(source / "summary.json")
+    if (
+        archived["checkpoint"] != weights
+        or archived["cohort"] != locked
+        or prior_summary != source_receipt["summary_sha256"]
+        or Path(archived["data"]).resolve() != data.resolve()
+        or archived["lines"] != 14
+        or (
+            archived["cold_steps"],
+            archived["warm_steps"],
+            archived["posterior_particles"],
+        )
+        != (500, 50, 2)
+    ):
+        raise ValueError("Cold archive does not match current teacher and cohort")
+    files = {}
+    for group, names in cases.items():
+        for name in names:
+            input_file = data / FOLDS[role(group)] / name
+            with h5py.File(input_file) as f:
+                count = f["data/image"].shape[0]
+            files[name] = dict(
+                count=min(count, 64) if group == "develop" else count,
+                file=fingerprint(input_file),
+            )
+    if sum(files[n]["count"] for n in cases["train"]) != TRAIN_FRAMES:
+        raise ValueError(f"Training frame total changed from {TRAIN_FRAMES}")
+    return dict(
+        protocol="casl-student-architecture-v1",
+        cohort=locked["identity"],
+        groups=cases,
+        data=str(data.resolve()),
+        files=files,
+        official=weights,
+        seed=archived["seed"],
+        torch_seed=RNG_SEED,
+        cold_steps=500,
+        warm_steps=50,
+        particles=2,
+        budget=14,
+        cold_job=COLD_JOB,
+        cold_source_manifest=sha256(source / "manifest.json"),
+        learning_cases=cases["develop"][:4],
+        milestones=list(MILESTONES),
+        training_frames=TRAIN_FRAMES,
+        updates_per_case_chunk=GRADIENT_FRAMES,
+    )
+
+
+def artifact(root, section, group, name, suffix=".npz"):
+    return root / section / group / Path(name).with_suffix(suffix)
+
+
+def archive_arrays(file):
+    with np.load(file, allow_pickle=False) as source:
+        return {field: source[field] for field in source.files}
+
+
+def committed(file):
+    receipt = file.with_suffix(".json")
+    if not receipt.is_file():
+        return False
+    if sha256(file) != read_json(receipt)["sha256"]:
+        raise ValueError(f"Artifact hash changed: {file}")
+    return True
+
+
+def commit_array(path, values, **metadata):
+    from .preparation.common import atomic_npz
+
+    atomic_npz(path, **values)
+    atomic_json(path.with_suffix(".json"), dict(sha256=sha256(path), **metadata))
+
+
+def validate_arrays(arrays, count):
+    posterior, raw, mask, action = (
+        arrays[k] for k in ("posterior", "raw_scores", "mask", "next_action")
+    )
+    if (
+        posterior.shape != (count, 2, 112, 112)
+        or posterior.dtype != np.float32
+        or raw.shape != (count, 112)
+        or raw.dtype != np.float32
+        or not np.isfinite(posterior).all()
+        or not np.isfinite(raw).all()
+        or not np.array_equal(arrays["frame_index"], np.arange(count))
+        or not np.isfinite(arrays["measurements"]).all()
+    ):
+        raise ValueError(
+            "Teacher must carry contiguous FP32 per-frame samples and scores"
+        )
+    if (
+        mask.dtype != bool
+        or action.dtype != bool
+        or mask.shape != (count, 112)
+        or action.shape != mask.shape
+        or np.any(mask.sum(1) != 14)
+        or np.any(action.sum(1) != 14)
+        or not np.array_equal(mask[1:], action[:-1])
+        or arrays["measurements"].shape != (count, 14, 112)
+    ):
+        raise ValueError("Teacher action and actual observation contract was violated")
+
+
+def read_case(root, contract, data, group, name, *, verify=True):
+    file = artifact(root, "teacher", group, name)
+    if verify and not committed(file):
+        raise ValueError(f"Uncommitted teacher case {name}")
+    arrays = archive_arrays(file)
+    validate_arrays(arrays, contract["files"][name]["count"])
+    expected_seed = official_seed(contract["seed"], name)
+    if int(arrays["seed"]) != expected_seed:
+        raise ValueError(f"Teacher case seed changed: {name}")
+    if verify:
+        data_file = data / FOLDS[role(group)] / name
+        if fingerprint(data_file) != contract["files"][name]["file"]:
+            raise ValueError(f"Teacher input changed: {name}")
+    return arrays
+
+
+def verified_teacher(root):
+    contract = read_json(root / "manifest.json")
+    receipt = read_json(root / "complete.json")
+    if contract["protocol"] != "casl-student-architecture-v1" or receipt[
+        "identity"
+    ] != digest(contract):
+        raise ValueError("Invalid or incomplete shared teacher cache")
+    if receipt["training_frames"] != TRAIN_FRAMES or receipt["cases"] != 320:
+        raise ValueError("Incomplete teacher cohort")
+    return contract
+
+
+def grouped_quality(rows):
+    return {
+        phase: {
+            metric: float(np.mean([r["quality"][phase][metric] for r in rows]))
+            for metric in METRICS
+        }
+        for phase in ("all", "early", "middle", "late")
+    }
+
+
+def action_stats(rows):
+    times = [x for r in rows for x in r["warm_action_s"]]
+    return statistics(times)
+
+
+def pair_quality(rows, other):
+    rhs = {r["case"]: r for r in other}
+    if len(rhs) != len(rows):
+        raise ValueError("Unequal paired case counts")
+    paired = []
+    for r in rows:
+        base = rhs[r["case"]]
+        if (r["frames"], r["lines"]) != (base["frames"], base["lines"]):
+            raise ValueError("Comparison changed frames or budget")
+        paired.append(
+            dict(
+                case=r["case"],
+                **{
+                    k: r["quality"]["all"][k] - base["quality"]["all"][k]
+                    for k in METRICS
+                },
+            )
+        )
+    return paired
+
+
+def choose_checkpoint(curves):
+    best = max(curves, key=lambda r: r["quality"]["all"]["psnr"])
+    target = best["quality"]["all"]
+    admissible = [
+        r
+        for r in curves
+        if r["quality"]["all"]["psnr"] >= target["psnr"] - 0.10
+        and r["quality"]["all"]["ssim"] >= target["ssim"] - 0.005
+    ]
+    return min(admissible, key=lambda r: r["milestone"])["milestone"]
+
+
+def shortlist(rows):
+    """Filter by 2-NFE quality, then use latency and observed learning progress."""
+    if set(rows) != set(CANDIDATES):
+        raise ValueError("All six development runs are required")
+    if len({r["gpu"] for r in rows.values()}) != 1:
+        raise ValueError("Latency shortlisting requires one GPU model")
+
+    def value(name, key):
+        return rows[name]["modes"]["2"]["quality"]["all"][key]
+
+    def latency(name):
+        return rows[name]["modes"]["2"]["action"]["p95_s"]
+
+    best = max(
+        rows, key=lambda n: (value(n, "psnr"), -value(n, "unobserved_mae"), -latency(n))
+    )
+    top_psnr = value(best, "psnr")
+    top_mae = value(best, "unobserved_mae")
+    eligible = [
+        n
+        for n in rows
+        if value(n, "psnr") >= top_psnr - 0.35
+        and value(n, "unobserved_mae") <= 1.05 * top_mae
+    ]
+    fastest = min(eligible, key=lambda n: (latency(n), -value(n, "psnr"), n))
+    chosen = [
+        dict(candidate=fastest, reason="fastest 2-NFE p95 within the quality band")
+    ]
+    if fastest != best and top_psnr - value(fastest, "psnr") >= 0.10:
+        chosen.append(
+            dict(
+                candidate=best,
+                reason="highest-quality capacity reference with >=0.10 dB gain",
+            )
+        )
+    elif fastest == best:
+
+        def gain(name):
+            curve = rows[name]["curve"]
+            return (
+                curve[-1]["quality"]["all"]["psnr"]
+                - curve[-2]["quality"]["all"]["psnr"]
+            )
+
+        chasing = [
+            n
+            for n in rows
+            if n != best
+            and latency(n) <= 0.90 * latency(best)
+            and value(n, "psnr") >= top_psnr - 0.60
+            and value(n, "unobserved_mae") <= 1.08 * top_mae
+            and gain(n) >= 0.10
+        ]
+        if chasing:
+            alternative = min(chasing, key=lambda n: (latency(n), -gain(n), n))
+            chosen.append(
+                dict(
+                    candidate=alternative,
+                    reason=">=10% faster, <=0.60 dB deficit, improving by >=0.10 dB late",
+                )
+            )
+    return chosen
+
+
+def report_bundle(output, files):
+    manifest = {name: sha256(output / name) for name in files}
+    archive = output / "analysis.tar.gz"
+    scratch = archive.with_suffix(".tmp")
+    with tarfile.open(scratch, "w:gz") as bundle:
+        for name in files:
+            bundle.add(output / name, arcname=name)
+        data = json.dumps(manifest, sort_keys=True).encode()
+        info = tarfile.TarInfo("SHA256.json")
+        info.size = len(data)
+        bundle.addfile(info, io.BytesIO(data))
+    import hashlib
+
+    with tarfile.open(scratch, "r:gz") as bundle:
+        for name, checksum in manifest.items():
+            if hashlib.sha256(bundle.extractfile(name).read()).hexdigest() != checksum:
+                raise ValueError("Analysis bundle failed verification")
+    atomic_replace(scratch, archive)
+    atomic_json(
+        output / "analysis_receipt.json", dict(sha256=sha256(archive), members=manifest)
+    )
+
+
+def select(teacher, model_roots):
+    contract = verified_teacher(teacher)
+    data, lookup = {}, {}
+    for folder in model_roots:
+        complete = read_json(folder / "complete.json")
+        summary = folder / "development.json"
+        result = read_json(summary)
+        candidate = result["candidate"]
+        best = folder / "selected.pt"
+        if (
+            candidate in data
+            or result["teacher"] != digest(contract)
+            or complete["candidate"] != candidate
+            or complete["group"] != "develop"
+            or complete["cases"] != len(contract["groups"]["develop"])
+            or any(
+                [row["case"] for row in result["modes"][nfe]["rows"]]
+                != contract["groups"]["develop"]
+                for nfe in ("1", "2")
+            )
+            or sha256(summary) != complete["result_sha256"]
+            or sha256(best) != complete["checkpoint_sha256"]
+        ):
+            raise ValueError("Student receipt does not meet common-branch rules")
+        data[candidate] = result
+        lookup[candidate] = dict(
+            folder=str(folder.resolve()),
+            model_sha=sha256(best),
+            results_sha=sha256(summary),
+        )
+    selected = shortlist(data)
+    record = dict(teacher=digest(contract), shortlisted=selected, models=lookup)
+    file = teacher / "shortlist.json"
+    if file.is_file() and read_json(file) != record:
+        raise ValueError("Previously locked shortlist changed")
+    atomic_json(file, record)
+    lines = [
+        "# 流匹配学生架构选型 · 开发集",
+        "",
+        "同一冻结教师与重建后端，主比较使用 2 NFE。",
+        "",
+        "| 模型 | 参数量 | 2 NFE PSNR | SSIM | 未测 MAE | 2 NFE P95 ms | 1 NFE P95 ms |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name, result in sorted(data.items()):
+        mode = result["modes"]["2"]
+        q = mode["quality"]["all"]
+        lines.append(
+            f"| {name} | {result['parameters']['total']:,} | {q['psnr']:.3f} | "
+            f"{q['ssim']:.4f} | {q['unobserved_mae']:.5f} | {mode['action']['p95_s']*1000:.2f} | "
+            f"{result['modes']['1']['action']['p95_s']*1000:.2f} |"
+        )
+    lines.extend(
+        [
+            "",
+            "入围 " + "、".join(x["candidate"] for x in selected),
+            "完整逐例配对、四个训练量检查点和速度明细见相应开发作业。",
+        ]
+    )
+    (teacher / "selection_report.md").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+    report_bundle(teacher, ["shortlist.json", "selection_report.md"])
+    print(json.dumps(selected, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("teacher", type=Path)
+    p.add_argument("models", type=Path, nargs=6)
+    a = p.parse_args()
+    select(a.teacher, a.models)

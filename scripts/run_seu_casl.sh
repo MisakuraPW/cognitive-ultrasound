@@ -19,6 +19,8 @@ usage() {
         '         drift-{control,long,residual,adaptive,combined}-PRETRAINED_ID-RANDOM_ID' \
         '         casl-flow-handoff casl-flow-handoff-resume-JOB_ID casl-flow-handoff-reuse-JOB_ID' \
         '         flow-attribution flow-attribution-resume-JOB_ID' \
+        '         flow-student-teacher flow-student-{a,b,c}-{small,large}-TEACHER_ID' \
+        '         flow-student-confirm-TEACHER_ID or append -resume-JOB_ID to these student tasks' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -74,6 +76,36 @@ case ${1:-help} in
                 dependency=(--dependency="afterok:$ids" --kill-on-invalid-dep=yes)
             fi
         fi
+        if [[ $task == flow-student-* && $task != *-resume-* ]]; then
+            if [[ $task == flow-student-teacher ]]; then
+                :
+            elif [[ $task =~ ^flow-student-([abc]-(small|large)|confirm)-([1-9][0-9]*)$ ]]; then
+                parent_id=${BASH_REMATCH[3]}
+                history=$(sacct -X -u "$(id -un)" -j "$parent_id" -nP --format=JobIDRaw,JobName%64,State)
+                teacher_dir="$root/jobs/acceleration/flow-student-teacher-$parent_id"
+                prefix="$parent_id|casl-flow-student-teacher|"
+                # The completed receipt also supports a successful resume of the original cache.
+                if [[ -s $teacher_dir/complete.json ]]; then
+                    if [[ $task == flow-student-confirm-* ]]; then
+                        test -s "$teacher_dir/shortlist.json"
+                    fi
+                else
+                    case $history in
+                        "${prefix}RUNNING"|"${prefix}PENDING"|"${prefix}CONFIGURING"|"${prefix}COMPLETING")
+                            [[ $task != flow-student-confirm-* ]]
+                            dependency=(--dependency="afterok:$parent_id" --kill-on-invalid-dep=yes)
+                            ;;
+                        *) echo 'Expected a live or committed shared-teacher job' >&2; exit 2 ;;
+                    esac
+                fi
+            else
+                usage >&2; exit 2
+            fi
+            if [[ -n $(squeue -h -u "$(id -un)" -n "casl-$task" -o '%i') ]]; then
+                printf 'The same task is already queued: %s\n' "$task" >&2
+                exit 2
+            fi
+        fi
         log_dir="$root/jobs/acceptance"
         case $task in
             data-prep)
@@ -95,7 +127,7 @@ case ${1:-help} in
                 resources=(--time=00:30:00 --nodes=1 --ntasks-per-node=1
                            --cpus-per-task=3 --gres=gpu:1)
                 ;;
-            transfer-pretrained|transfer-random|drift-*|casl-flow-handoff|casl-flow-handoff-resume-*|casl-flow-handoff-reuse-*|flow-attribution|flow-attribution-resume-*)
+            transfer-pretrained|transfer-random|drift-*|casl-flow-handoff|casl-flow-handoff-resume-*|casl-flow-handoff-reuse-*|flow-attribution|flow-attribution-resume-*|flow-student-*)
                 [[ ${3:-} == gpu-* ]] || { echo 'Explicit GPU partition required' >&2; exit 2; }
                 if [[ $task == drift-* && ! $task =~ ^drift-(control|long|residual|adaptive|combined)-[1-9][0-9]*-[1-9][0-9]*$ ]]; then
                     usage >&2; exit 2
@@ -150,7 +182,7 @@ case ${1:-help} in
             [[ -s $folder/manifest.json && -s $folder/handoff.json && -s $folder/handoff.pt && -d $folder/cold ]]
         fi
         if [[ $task == *-resume-* ]]; then
-            if [[ ! $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff|flow-attribution)-resume-([1-9][0-9]*)$ ]]; then
+            if [[ ! $task =~ ^(seqdiff|seqdiff-core|bf-core|delay-recon|flow-compare|sequence-belief|casl-flow-handoff|flow-attribution|flow-student-[a-z0-9-]+)-resume-([1-9][0-9]*)$ ]]; then
                 usage >&2; exit 2
             fi
             original=${BASH_REMATCH[1]}
@@ -173,6 +205,14 @@ case ${1:-help} in
                 state=lock.json
                 [[ ! -e $folder/complete.json ]] || { echo 'Attribution job is already complete' >&2; exit 2; }
             fi
+            if [[ $original == flow-student-* ]]; then
+                case $original in
+                    flow-student-teacher) state=manifest.json ;;
+                    flow-student-confirm-*) state=shortlisted.tsv ;;
+                    *) state=model_run.json ;;
+                esac
+                [[ ! -e $folder/complete.json ]] || { echo 'Student job is already complete' >&2; exit 2; }
+            fi
             [[ -s $folder/revision.txt && -s $folder/$state ]] || {
                 printf 'No committed state for %s\n' "$prior" >&2
                 exit 2
@@ -192,7 +232,7 @@ case ${1:-help} in
                 exit 2
             fi
         fi
-        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff* || $task == flow-attribution* ]]; then
+        if [[ $task == gpu-smoke || ( $task == bf-* && $task != bf-env ) || $task == seqdiff-* || $task == accel-* || $task == delay-recon* || $task == flow-compare* || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff* || $task == flow-attribution* || $task == flow-student-* ]]; then
             # Version lookup reads shared files only. Reject an unusable runtime before queuing.
             if command -v module >/dev/null; then module load cuda-12.8; fi
             env_dir=${CASL_SEU_ENV:-$root/envs/casl}
