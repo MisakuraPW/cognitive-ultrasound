@@ -97,7 +97,7 @@ if [[ $task == delay-recon* ]]; then
 fi
 
 torch_python=$jax_python
-if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff || $task == flow-attribution || ( $task == flow-student-* && $task != flow-student-teacher ) ]]; then
+if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff || $task == flow-attribution || ( $task == flow-student-* && $task != flow-student-teacher && $task != flow-student-v2-teacher ) ]]; then
     torch_python=
     for candidate in "${CASL_SEU_TORCH_PYTHON:-}" "$root/envs/fast-belief/bin/python" "$jax_python"; do
         [[ -n $candidate && -x $candidate ]] || continue

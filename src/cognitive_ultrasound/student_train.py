@@ -16,11 +16,13 @@ from .student_flow import (
     CHART,
     PARTICLES,
     StudentFlow,
+    fp32_attention,
     latent_alignment_loss,
     to_tokens,
 )
 from .student_protocol import (
     CANDIDATES,
+    CLIP_PROTOCOL,
     GRADIENT_FRAMES,
     MILESTONES,
     RNG_SEED,
@@ -200,6 +202,11 @@ def training_run(model, candidate, teacher, data, output, contract, device):
 
 @torch.inference_mode()
 def acquire(model, frames, teacher, name, steps, device):
+    with fp32_attention(model.stable and model.family != "grid"):
+        return measure_trajectory(model, frames, teacher, name, steps, device)
+
+
+def measure_trajectory(model, frames, teacher, name, steps, device):
     rng = generator(device, name, "online")
     started = time.perf_counter()
     state = initial(model, teacher, device, rng)
@@ -344,7 +351,8 @@ def main():
         )
     else:
         lock_model_run(a.output, contract, a.candidate, device)
-    model = StudentFlow(a.candidate).to(device)
+    clip_protocol = contract["protocol"] == CLIP_PROTOCOL
+    model = StudentFlow(a.candidate, stable=clip_protocol).to(device)
     if a.stage == "curve":
         state = training_run(
             model, a.candidate, a.teacher, a.data, a.output, contract, device
@@ -365,7 +373,15 @@ def main():
                 (2,),
             )
     elif a.stage == "develop":
-        chosen = checkpoint_choice(a.output, contract)
+        chosen = (
+            a.output / "selected.pt"
+            if clip_protocol
+            else checkpoint_choice(a.output, contract)
+        )
+        if clip_protocol:
+            selection = read_json(a.output / "selected.json")
+            if sha256(chosen) != selection["checkpoint_sha256"]:
+                raise ValueError("Clip selection changed")
         run_acquisition(
             model,
             a.teacher,

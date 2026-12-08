@@ -21,6 +21,8 @@ usage() {
         '         flow-attribution flow-attribution-resume-JOB_ID' \
         '         flow-student-teacher flow-student-{a,b,c}-{small,large}-TEACHER_ID' \
         '         flow-student-confirm-TEACHER_ID or append -resume-JOB_ID to these student tasks' \
+        '         flow-student-v2-teacher flow-student-v2-{a,b,c}-{small,large}-TEACHER_ID' \
+        '         flow-student-v2-confirm-TEACHER_ID flow-student-v2-diagnostic' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -77,22 +79,29 @@ case ${1:-help} in
             fi
         fi
         if [[ $task == flow-student-* && $task != *-resume-* ]]; then
-            if [[ $task == flow-student-teacher ]]; then
+            student_prefix=flow-student
+            if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
+            if [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
                 :
-            elif [[ $task =~ ^flow-student-([abc]-(small|large)|confirm)-([1-9][0-9]*)$ ]]; then
+            elif [[ ${task#"$student_prefix"-} =~ ^([abc]-(small|large)|confirm)-([1-9][0-9]*)$ ]]; then
                 parent_id=${BASH_REMATCH[3]}
-                history=$(sacct -X -u "$(id -un)" -j "$parent_id" -nP --format=JobIDRaw,JobName%64,State)
-                teacher_dir="$root/jobs/acceleration/flow-student-teacher-$parent_id"
-                prefix="$parent_id|casl-flow-student-teacher|"
+                kind=${BASH_REMATCH[1]}
+                teacher_dir="$root/jobs/acceleration/$student_prefix-teacher-$parent_id"
+                prefix="$parent_id|casl-$student_prefix-teacher|"
                 # The completed receipt also supports a successful resume of the original cache.
                 if [[ -s $teacher_dir/complete.json ]]; then
-                    if [[ $task == flow-student-confirm-* ]]; then
+                    if [[ $kind == confirm ]]; then
                         test -s "$teacher_dir/shortlist.json"
                     fi
                 else
+                    # Accounting can lag a just-submitted parent.
+                    history=$(squeue -h -u "$(id -un)" -j "$parent_id" -o '%i|%j|%T' 2>/dev/null || true)
+                    if [[ -z $history ]]; then
+                        history=$(sacct -X -u "$(id -un)" -j "$parent_id" -nP --format=JobIDRaw,JobName%64,State)
+                    fi
                     case $history in
                         "${prefix}RUNNING"|"${prefix}PENDING"|"${prefix}CONFIGURING"|"${prefix}COMPLETING")
-                            [[ $task != flow-student-confirm-* ]]
+                            [[ $kind != confirm ]]
                             dependency=(--dependency="afterok:$parent_id" --kill-on-invalid-dep=yes)
                             ;;
                         *) echo 'Expected a live or committed shared-teacher job' >&2; exit 2 ;;
@@ -137,7 +146,9 @@ case ${1:-help} in
                 fi
                 partition=$3
                 log_dir="$root/jobs/acceleration"
-                resources=(--time=12:00:00 --nodes=1 --ntasks-per-node=1
+                wall=12:00:00
+                if [[ $task == flow-student-v2-diagnostic ]]; then wall=00:20:00; fi
+                resources=(--time="$wall" --nodes=1 --ntasks-per-node=1
                            --cpus-per-task=3 --gres=gpu:1)
                 ;;
             bf-smoke|bf-train|seqdiff-smoke|seqdiff-train|seqdiff-resume-*|accel-compare|\
@@ -207,8 +218,8 @@ case ${1:-help} in
             fi
             if [[ $original == flow-student-* ]]; then
                 case $original in
-                    flow-student-teacher) state=manifest.json ;;
-                    flow-student-confirm-*) state=shortlisted.tsv ;;
+                    flow-student-teacher|flow-student-v2-teacher) state=manifest.json ;;
+                    flow-student-confirm-*|flow-student-v2-confirm-*) state=shortlisted.tsv ;;
                     *) state=model_run.json ;;
                 esac
                 [[ ! -e $folder/complete.json ]] || { echo 'Student job is already complete' >&2; exit 2; }

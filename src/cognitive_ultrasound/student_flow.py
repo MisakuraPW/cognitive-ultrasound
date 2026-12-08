@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from contextlib import contextmanager
 
 import torch
 from torch import nn
@@ -21,6 +22,23 @@ SPECS = {
 LAYOUTS = {"grid": (28, 28), "lines": (1, 112), "memory": (4, 8)}
 CHART = (56, 112)
 PARTICLES = 4
+
+
+@contextmanager
+def fp32_attention(enabled):
+    """Use one explicit attention kernel policy during both training and evaluation."""
+    if not enabled:
+        yield
+        return
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    fastpath = torch.backends.mha.get_fastpath_enabled()
+    torch.backends.mha.set_fastpath_enabled(False)
+    try:
+        with sdpa_kernel(SDPBackend.MATH):
+            yield
+    finally:
+        torch.backends.mha.set_fastpath_enabled(fastpath)
 
 
 def depth_chart(image):
@@ -196,8 +214,9 @@ class MemoryQuery(nn.Module):
 
 
 class StudentFlow(nn.Module):
-    def __init__(self, candidate):
+    def __init__(self, candidate, *, stable=False):
         super().__init__()
+        self.stable = stable
         self.family, width, layers = SPECS[candidate]
         self.layout = LAYOUTS[self.family]
         field = {"grid": GridField, "lines": LineField, "memory": MemoryField}[
@@ -247,7 +266,12 @@ class StudentFlow(nn.Module):
         velocity = self.velocity(
             state.flatten(0, 1), history.flatten(0, 1), observation, clock
         )
-        return velocity.reshape_as(state)
+        velocity = velocity.reshape_as(state)
+        if self.stable:
+            # A bounded learned residual with linear damping keeps repeated Euler
+            # updates from amplifying an unconstrained state-to-state projection.
+            velocity = 2 * torch.tanh(velocity / 2) - 0.5 * state
+        return velocity
 
     def advance(self, history, measurement, mask, eps, steps):
         context = self.context(measurement, mask, history)

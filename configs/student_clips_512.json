@@ -1,0 +1,15 @@
+{
+  "train_cases": 512,
+  "validation_cases": 16,
+  "batch": 8,
+  "microbatch": 2,
+  "warmup": 2,
+  "supervised": 4,
+  "validation_interval": 1000,
+  "max_updates": 12000,
+  "minimum_validations": 5,
+  "patience": 4,
+  "min_psnr_improvement_db": 0.02,
+  "learning_rate": 0.0003,
+  "seed": 4071
+}

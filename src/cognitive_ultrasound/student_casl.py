@@ -1,6 +1,7 @@
 """Shared original teacher, strong acquisition controls, and frozen 50-step replay."""
 
 import argparse
+import os
 from pathlib import Path
 import time
 
@@ -16,10 +17,12 @@ from .provenance import sha256
 from .speedbench import CoarseProfile, measurements
 from .student_protocol import (
     ATTRIBUTION_JOB,
+    CLIP_FIELDS,
+    CLIP_PROTOCOL,
     COLD_JOB,
+    LEGACY_TEACHER,
     METRICS,
     MILESTONES,
-    TRAIN_FRAMES,
     archive_arrays,
     artifact,
     commit_array,
@@ -27,6 +30,7 @@ from .student_protocol import (
     frames_for,
     identity,
     role,
+    reusable_teacher,
     validate_arrays,
     verified_teacher,
 )
@@ -193,9 +197,63 @@ def reference_for(coarse, official, frames, cold):
     )
 
 
-def make_teacher(data, jobs, checkpoint, output):
+def reuse_case(source, destination, group, name):
+    original = artifact(source, "teacher", group, name)
+    current = artifact(destination, "teacher", group, name)
+    if not committed(original):
+        raise ValueError(f"Legacy teacher case missing: {name}")
+    receipt = read_json(original.with_suffix(".json"))
+    current.parent.mkdir(parents=True, exist_ok=True)
+    if not current.exists():
+        os.link(original, current)
+    if not os.path.samefile(original, current):
+        raise ValueError(f"Reused teacher file differs: {name}")
+    atomic_json(current.with_suffix(".json"), receipt)
+    if group != "train":
+        report = read_json(artifact(source, "references", group, name, ".json"))
+        if report["teacher_case_sha"] != receipt["sha256"]:
+            raise ValueError(f"Legacy reference differs: {name}")
+        atomic_json(artifact(destination, "references", group, name, ".json"), report)
+
+
+def stage_clip_shard(output, name, count):
+    """Pack frame-contiguous, mmap-readable teacher arrays once on SHARE."""
+    archive = artifact(output, "teacher", "train", name)
+    target = artifact(output, "clip_shards", "train", name, ".npy")
+    marker = target.with_suffix(".json")
+    source = read_json(archive.with_suffix(".json"))["sha256"]
+    dtype = np.dtype(list(CLIP_FIELDS))
+    if target.exists() and marker.is_file():
+        receipt = read_json(marker)
+        if (
+            receipt["teacher"] != source
+            or receipt["frames"] != count
+            or sha256(target) != receipt["sha256"]
+        ):
+            raise ValueError(f"Clip shard does not match teacher: {name}")
+        return
+    arrays = archive_arrays(archive)
+    validate_arrays(arrays, count)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pending = target.with_suffix(".tmp")
+    packed = np.lib.format.open_memmap(pending, mode="w+", dtype=dtype, shape=(count,))
+    for field in dtype.names:
+        packed[field] = arrays[field]
+    packed.flush()
+    del packed
+    os.replace(pending, target)
+    atomic_json(marker, dict(teacher=source, frames=count, sha256=sha256(target)))
+
+
+def make_teacher(data, jobs, checkpoint, output, config=None):
     source = jobs / f"casl-flow-handoff-{COLD_JOB}"
-    contract = identity(data, checkpoint, source)
+    contract = identity(data, checkpoint, source, config)
+    legacy = None
+    if config is not None:
+        previous = jobs / f"flow-student-teacher-{LEGACY_TEACHER}"
+        legacy = verified_teacher(previous)
+        reusable_teacher(contract, legacy)
+        contract["legacy_teacher"] = dict(job=LEGACY_TEACHER, identity=digest(legacy))
     manifest = output / "manifest.json"
     if manifest.is_file() and read_json(manifest) != contract:
         raise ValueError("Teacher run identity changed")
@@ -229,11 +287,18 @@ def make_teacher(data, jobs, checkpoint, output):
     )
     coarse.jax = coarse.adapter.jax
     total = 0
+    reused = 0
     for group, names in contract["groups"].items():
         for i, name in enumerate(names):
             file = artifact(output, "teacher", group, name)
             marker = file.with_suffix(".json")
             references = artifact(output, "references", group, name, ".json")
+            if legacy is not None and name in legacy["files"]:
+                if not marker.is_file() or (
+                    group != "train" and not references.is_file()
+                ):
+                    reuse_case(previous, output, group, name)
+                reused += 1
             if not committed(file):
                 frames = frames_for(data, group, name)
                 begin = time.perf_counter()
@@ -288,6 +353,8 @@ def make_teacher(data, jobs, checkpoint, output):
                     ),
                 )
             total += contract["files"][name]["count"]
+            if config is not None and group == "train":
+                stage_clip_shard(output, name, contract["files"][name]["count"])
             if i == 0 or (i + 1) % 8 == 0 or i + 1 == len(names):
                 emit(
                     "STUDENT_TEACHER",
@@ -296,19 +363,21 @@ def make_teacher(data, jobs, checkpoint, output):
                     total_cases=len(names),
                     frames_seen=total,
                 )
-    atomic_json(
-        output / "complete.json",
-        dict(
-            identity=digest(contract),
-            cases=320,
-            total_frames=total,
-            training_frames=TRAIN_FRAMES,
-        ),
+    receipt = dict(
+        identity=digest(contract),
+        cases=sum(map(len, contract["groups"].values())),
+        total_frames=total,
+        training_frames=contract["training_frames"],
     )
+    if config is not None:
+        receipt.update(
+            clip_shards=len(contract["groups"]["train"]), reused_cases=reused
+        )
+    atomic_json(output / "complete.json", receipt)
     emit("STUDENT_TEACHER_COMPLETE", frames=total, path=str(output))
 
 
-def evaluate(data, teacher, checkpoint, output, phase):
+def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
     contract = verified_teacher(teacher)
     engine = Official(checkpoint)
     current = {
@@ -318,7 +387,16 @@ def evaluate(data, teacher, checkpoint, output, phase):
     }
     if current != contract["official"]:
         raise ValueError("Student evaluation backend must equal its frozen teacher")
-    if phase == "curve":
+    if phase == "validate":
+        if (
+            contract["protocol"] != CLIP_PROTOCOL
+            or round_number is None
+            or round_number < 0
+        ):
+            raise ValueError("Validation requires a locked clip stage number")
+        points = [(f"round-{round_number}", contract["learning_cases"], (2,))]
+        phase = "develop"
+    elif phase == "curve":
         points = [(str(n), contract["learning_cases"], (2,)) for n in MILESTONES]
         phase = "develop"
     elif phase == "develop":
@@ -394,12 +472,22 @@ def evaluate(data, teacher, checkpoint, output, phase):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("stage", choices=("teacher", "curve", "develop", "confirm"))
+    p.add_argument(
+        "stage", choices=("teacher", "curve", "validate", "develop", "confirm")
+    )
     for key in ("data", "jobs", "checkpoint", "output"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--teacher", type=Path)
+    p.add_argument("--config", type=Path)
+    p.add_argument("--round", type=int)
     a = p.parse_args()
     if a.stage == "teacher":
-        make_teacher(a.data, a.jobs, a.checkpoint, a.output)
+        make_teacher(
+            a.data,
+            a.jobs,
+            a.checkpoint,
+            a.output,
+            read_json(a.config) if a.config else None,
+        )
     else:
-        evaluate(a.data, a.teacher, a.checkpoint, a.output, a.stage)
+        evaluate(a.data, a.teacher, a.checkpoint, a.output, a.stage, a.round)

@@ -25,6 +25,15 @@ TRAIN_FRAMES = 45599
 RNG_SEED = 4071
 GRADIENT_FRAMES = 8
 METRICS = ("psnr", "ssim", "unobserved_mae")
+LEGACY_PROTOCOL = "casl-student-architecture-v1"
+CLIP_PROTOCOL = "casl-student-clips-v2"
+LEGACY_TEACHER = 1930342
+CLIP_FIELDS = (
+    ("posterior", "<f4", (2, 112, 112)),
+    ("measurements", "<f4", (14, 112)),
+    ("mask", "?", (112,)),
+    ("raw_scores", "<f4", (112,)),
+)
 
 
 def role(group):
@@ -36,14 +45,55 @@ def frames_for(data, group, name):
     return truth(data, role(group), name, 64 if group == "develop" else 2**31 - 1)
 
 
-def identity(data, checkpoint, source):
+def validate_clip_config(config):
+    keys = {
+        "train_cases",
+        "validation_cases",
+        "batch",
+        "microbatch",
+        "warmup",
+        "supervised",
+        "validation_interval",
+        "max_updates",
+        "minimum_validations",
+        "patience",
+        "min_psnr_improvement_db",
+        "learning_rate",
+        "seed",
+    }
+    integer = keys - {"learning_rate", "min_psnr_improvement_db", "warmup"}
+    if (
+        set(config) != keys
+        or any(type(config[k]) is not int or config[k] < 1 for k in integer)
+        or type(config["warmup"]) is not int
+        or config["warmup"] < 0
+        or (config["train_cases"], config["validation_cases"]) != (512, 16)
+        or config["batch"] > config["train_cases"]
+        or config["batch"] % config["microbatch"] != 0
+        or config["max_updates"] % config["validation_interval"] != 0
+        or config["minimum_validations"] * config["validation_interval"]
+        > config["max_updates"]
+        or any(
+            not np.isfinite(config[k]) or config[k] <= 0
+            for k in keys - integer - {"warmup"}
+        )
+    ):
+        raise ValueError("Invalid locked student clip configuration")
+
+
+def identity(data, checkpoint, source, config=None):
     locked = cohort()
+    train_cases = config["train_cases"] if config is not None else 256
     cases = dict(
-        train=locked["cases"]["train"][:256],
+        train=locked["cases"]["train"][:train_cases],
         develop=locked["cases"]["development"][40:72],
         confirm=locked["cases"]["development"][72:104],
     )
-    if locked["seed"] != 20261126 or tuple(map(len, cases.values())) != (256, 32, 32):
+    if locked["seed"] != 20261126 or tuple(map(len, cases.values())) != (
+        train_cases,
+        32,
+        32,
+    ):
         raise ValueError("Unexpected locked cohort")
     if set(cases["develop"]) & set(cases["confirm"]) or (
         set(locked["cases"]["test"]) & set(sum(cases.values(), []))
@@ -81,10 +131,10 @@ def identity(data, checkpoint, source):
                 count=min(count, 64) if group == "develop" else count,
                 file=fingerprint(input_file),
             )
-    if sum(files[n]["count"] for n in cases["train"]) != TRAIN_FRAMES:
+    if sum(files[n]["count"] for n in cases["train"][:256]) != TRAIN_FRAMES:
         raise ValueError(f"Training frame total changed from {TRAIN_FRAMES}")
-    return dict(
-        protocol="casl-student-architecture-v1",
+    record = dict(
+        protocol=LEGACY_PROTOCOL,
         cohort=locked["identity"],
         groups=cases,
         data=str(data.resolve()),
@@ -103,6 +153,44 @@ def identity(data, checkpoint, source):
         training_frames=TRAIN_FRAMES,
         updates_per_case_chunk=GRADIENT_FRAMES,
     )
+    if config is not None:
+        validate_clip_config(config)
+        record.update(
+            protocol=CLIP_PROTOCOL,
+            training_frames=sum(files[n]["count"] for n in cases["train"]),
+            learning_cases=cases["develop"][: config["validation_cases"]],
+            clip_config=config,
+        )
+        record.pop("milestones")
+        record.pop("updates_per_case_chunk")
+    return record
+
+
+def reusable_teacher(new, previous):
+    shared = (
+        "cohort",
+        "data",
+        "official",
+        "seed",
+        "cold_steps",
+        "warm_steps",
+        "particles",
+        "budget",
+        "cold_job",
+        "cold_source_manifest",
+    )
+    if (
+        previous["protocol"] != LEGACY_PROTOCOL
+        or any(new[k] != previous[k] for k in shared)
+        or new["groups"]["train"][:256] != previous["groups"]["train"]
+        or any(
+            new["groups"][g] != previous["groups"][g] for g in ("develop", "confirm")
+        )
+        or any(new["files"][n] != stamp for n, stamp in previous["files"].items())
+    ):
+        raise ValueError(
+            "Legacy teacher corpus/data/weights differ from the requested subset"
+        )
 
 
 def artifact(root, section, group, name, suffix=".npz"):
@@ -179,12 +267,20 @@ def read_case(root, contract, data, group, name, *, verify=True):
 def verified_teacher(root):
     contract = read_json(root / "manifest.json")
     receipt = read_json(root / "complete.json")
-    if contract["protocol"] != "casl-student-architecture-v1" or receipt[
+    if contract["protocol"] not in (LEGACY_PROTOCOL, CLIP_PROTOCOL) or receipt[
         "identity"
     ] != digest(contract):
         raise ValueError("Invalid or incomplete shared teacher cache")
-    if receipt["training_frames"] != TRAIN_FRAMES or receipt["cases"] != 320:
+    expected = 320 if contract["protocol"] == LEGACY_PROTOCOL else 576
+    if (
+        receipt["training_frames"] != contract["training_frames"]
+        or receipt["cases"] != expected
+    ):
         raise ValueError("Incomplete teacher cohort")
+    if contract["protocol"] == CLIP_PROTOCOL:
+        validate_clip_config(contract["clip_config"])
+        if receipt.get("clip_shards") != len(contract["groups"]["train"]):
+            raise ValueError("Incomplete random-access training cache")
     return contract
 
 
@@ -335,6 +431,10 @@ def select(teacher, model_roots):
         if (
             candidate in data
             or result["teacher"] != digest(contract)
+            or (
+                contract["protocol"] == CLIP_PROTOCOL
+                and result.get("protocol") != CLIP_PROTOCOL
+            )
             or complete["candidate"] != candidate
             or complete["group"] != "develop"
             or complete["cases"] != len(contract["groups"]["develop"])
@@ -379,7 +479,7 @@ def select(teacher, model_roots):
         [
             "",
             "入围 " + "、".join(x["candidate"] for x in selected),
-            "完整逐例配对、四个训练量检查点和速度明细见相应开发作业。",
+            "完整逐例配对、阶段验证曲线和速度明细见相应开发作业。",
         ]
     )
     (teacher / "selection_report.md").write_text(

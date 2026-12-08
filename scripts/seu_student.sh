@@ -43,6 +43,15 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-v2-teacher ]]; then
+    exec "${casl[@]}" teacher "${common[@]}" --output "$out" --config "$PWD/configs/student_clips_512.json"
+fi
+
+if [[ $task == flow-student-v2-diagnostic ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_diagnostic \
+        --teacher "$jobs/flow-student-teacher-1930342" --output "$out/diagnostic.json"
+fi
+
 if [[ $task == flow-student-teacher ]]; then
     exec "${casl[@]}" teacher "${common[@]}" --output "$out"
 fi
@@ -59,8 +68,38 @@ if [[ $task =~ ^flow-student-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
     exec "${report[@]}" develop "${args[@]}"
 fi
 
-[[ $task =~ ^flow-student-confirm-([1-9][0-9]*)$ ]]
-teacher="$jobs/flow-student-teacher-${BASH_REMATCH[1]}"
+if [[ $task =~ ^flow-student-v2-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
+    candidate=${BASH_REMATCH[1]}
+    teacher="$jobs/flow-student-v2-teacher-${BASH_REMATCH[3]}"
+    args=(--candidate "$candidate" --teacher "$teacher" --output "$out")
+    clips=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_clips)
+    limit=$("$jax_python" - "$teacher" <<'PY'
+from pathlib import Path
+import sys
+from cognitive_ultrasound.student_protocol import CLIP_PROTOCOL, verified_teacher
+contract = verified_teacher(Path(sys.argv[1]))
+assert contract["protocol"] == CLIP_PROTOCOL
+cfg = contract["clip_config"]
+print(cfg["max_updates"] // cfg["validation_interval"])
+PY
+)
+    for ((round=1;round<=limit;round++)); do
+        [[ ! -s $out/selected.json ]] || break
+        [[ ! -s $out/validation/$round.json ]] || continue
+        "${clips[@]}" train --data "$data" --round "$round" "${args[@]}"
+        eval_start=$SECONDS
+        "${casl[@]}" validate "${common[@]}" --teacher "$teacher" --output "$out" --round "$round"
+        "${clips[@]}" decide --data "$data" --round "$round" --validation-seconds "$(( SECONDS-eval_start ))" "${args[@]}"
+    done
+    test -s "$out/selected.json"
+    "${student[@]}" develop --data "$data" "${args[@]}"
+    "${casl[@]}" develop "${common[@]}" --teacher "$teacher" --output "$out"
+    export CASL_STUDENT_STAGE_SECONDS=$(( SECONDS-start ))
+    exec "${report[@]}" develop "${args[@]}"
+fi
+
+[[ $task =~ ^(flow-student(-v2)?)-confirm-([1-9][0-9]*)$ ]]
+teacher="$jobs/${BASH_REMATCH[1]}-teacher-${BASH_REMATCH[3]}"
 selected="$out/shortlisted.tsv"
 "$jax_python" - "$teacher" > "$selected.tmp" <<'PY'
 import json,sys

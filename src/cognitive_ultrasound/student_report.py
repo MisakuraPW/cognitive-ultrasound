@@ -12,6 +12,7 @@ from .provenance import sha256
 from .student_flow import StudentFlow
 from .student_protocol import (
     CANDIDATES,
+    CLIP_PROTOCOL,
     METRICS,
     action_stats,
     artifact,
@@ -101,6 +102,10 @@ def summarize(teacher, output, candidate, phase):
             selected_milestone=selection["milestone"],
             training=read_json(output / "training.json"),
         )
+        if lock.get("protocol") == CLIP_PROTOCOL:
+            lineage.update(
+                selected_round=selection["milestone"], stop=selection["stop"]
+            )
         label = "selected"
     else:
         receipt = read_json(output / "confirmation_source.json")
@@ -115,6 +120,7 @@ def summarize(teacher, output, candidate, phase):
     weight_hash = sha256(weight)
     result = dict(
         candidate=candidate,
+        protocol=lock.get("protocol"),
         teacher=digest(lock),
         gpu=gpu,
         parameters=StudentFlow(candidate).counts(),
