@@ -19,6 +19,7 @@ from .student_protocol import (
     ATTRIBUTION_JOB,
     CLIP_FIELDS,
     CLIP_PROTOCOL,
+    FULL_PROTOCOL,
     COLD_JOB,
     LEGACY_TEACHER,
     METRICS,
@@ -389,7 +390,7 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
         raise ValueError("Student evaluation backend must equal its frozen teacher")
     if phase == "validate":
         if (
-            contract["protocol"] != CLIP_PROTOCOL
+            contract["protocol"] not in (CLIP_PROTOCOL, FULL_PROTOCOL)
             or round_number is None
             or round_number < 0
         ):
@@ -401,6 +402,10 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
         phase = "develop"
     elif phase == "develop":
         points = [("selected", contract["groups"]["develop"], (1, 2))]
+    elif phase == "test":
+        if contract["protocol"] != FULL_PROTOCOL:
+            raise ValueError("Full official test is reserved for the full protocol")
+        points = [("test", contract["groups"]["test"], (1, 2))]
     else:
         points = [("confirm", contract["groups"]["confirm"], (1, 2))]
     for label, names, steps_list in points:
@@ -473,7 +478,7 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument(
-        "stage", choices=("teacher", "curve", "validate", "develop", "confirm")
+        "stage", choices=("teacher", "curve", "validate", "develop", "confirm", "test")
     )
     for key in ("data", "jobs", "checkpoint", "output"):
         p.add_argument("--" + key, type=Path, required=True)

@@ -43,6 +43,25 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-full-teacher ]]; then
+    full=("$jax_python" -u -m cognitive_ultrasound.student_full_teacher)
+    IFS=, read -r -a devices <<< "${CUDA_VISIBLE_DEVICES:?Expected GPU list assigned by Slurm}"
+    [[ ${#devices[@]} -eq 4 ]]
+    "${full[@]}" prepare "${common[@]}" --output "$out" --count "${#devices[@]}" --config "$PWD/configs/student_full.yaml"
+    mkdir -p -- "$out/shards"
+    pids=()
+    for rank in "${!devices[@]}"; do
+        CUDA_VISIBLE_DEVICES="${devices[$rank]}" "${full[@]}" work "${common[@]}" \
+            --output "$out" --rank "$rank" > "$out/shards/$rank-$SLURM_JOB_ID.log" 2>&1 &
+        pids+=("$!")
+    done
+    printf 'FULL_TEACHER_WORKERS %s\n' "$out/shards"
+    code=0
+    for pid in "${pids[@]}"; do wait "$pid" || code=1; done
+    (( code==0 )) || { echo 'Inspect individual teacher shard logs' >&2; exit 1; }
+    exec "${full[@]}" finish --output "$out"
+fi
+
 if [[ $task == flow-student-v2-teacher ]]; then
     exec "${casl[@]}" teacher "${common[@]}" --output "$out" --config "$PWD/configs/student_clips_512.json"
 fi
@@ -68,17 +87,19 @@ if [[ $task =~ ^flow-student-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
     exec "${report[@]}" develop "${args[@]}"
 fi
 
-if [[ $task =~ ^flow-student-v2-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
-    candidate=${BASH_REMATCH[1]}
-    teacher="$jobs/flow-student-v2-teacher-${BASH_REMATCH[3]}"
+if [[ $task =~ ^flow-student-(v2|full)-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
+    protocol=${BASH_REMATCH[1]}
+    candidate=${BASH_REMATCH[2]}
+    teacher_id=${BASH_REMATCH[4]}
+    teacher="$jobs/flow-student-$protocol-teacher-$teacher_id"
     args=(--candidate "$candidate" --teacher "$teacher" --output "$out")
     clips=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_clips)
     limit=$("$jax_python" - "$teacher" <<'PY'
 from pathlib import Path
 import sys
-from cognitive_ultrasound.student_protocol import CLIP_PROTOCOL, verified_teacher
+from cognitive_ultrasound.student_protocol import CLIP_PROTOCOL, FULL_PROTOCOL, verified_teacher
 contract = verified_teacher(Path(sys.argv[1]))
-assert contract["protocol"] == CLIP_PROTOCOL
+assert contract["protocol"] in (CLIP_PROTOCOL,FULL_PROTOCOL)
 cfg = contract["clip_config"]
 print(cfg["max_updates"] // cfg["validation_interval"])
 PY
@@ -95,7 +116,38 @@ PY
     "${student[@]}" develop --data "$data" "${args[@]}"
     "${casl[@]}" develop "${common[@]}" --teacher "$teacher" --output "$out"
     export CASL_STUDENT_STAGE_SECONDS=$(( SECONDS-start ))
-    exec "${report[@]}" develop "${args[@]}"
+    if [[ $protocol == v2 ]]; then
+        exec "${report[@]}" develop "${args[@]}"
+    fi
+    # Development evidence remains available even if a long full test is interrupted.
+    if [[ ! -s $out/development.json ]]; then
+        "${report[@]}" develop "${args[@]}"
+    fi
+    full=("$jax_python" -u -m cognitive_ultrasound.student_full_teacher)
+    offline=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_full_eval)
+    read -r independent_case independent_seed < <("$jax_python" - "$teacher" <<'PY'
+from pathlib import Path
+import sys
+from cognitive_ultrasound.student_protocol import verified_teacher
+c=verified_teacher(Path(sys.argv[1]))
+print(c["groups"]["test"][0],c["seed"])
+PY
+)
+    if [[ ! -s $out/independent.json ]]; then
+        "${full[@]}" independent-cold "${common[@]}" --output "$out/independent-cold.npz" --case "$independent_case" --seed "$independent_seed"
+        "${offline[@]}" --candidate "$candidate" --data "$data" --cold "$out/independent-cold.npz" \
+            --weight "$out/selected.pt" --output "$out/independent-acquired.npz"
+        "${full[@]}" independent-replay "${common[@]}" --output "$out"
+    fi
+    "${student[@]}" test --data "$data" "${args[@]}"
+    "${casl[@]}" test "${common[@]}" --teacher "$teacher" --output "$out"
+    export CASL_STUDENT_STAGE_SECONDS=$(( SECONDS-start ))
+    "${report[@]}" test "${args[@]}"
+    (
+        flock -x 9
+        "$jax_python" -u -m cognitive_ultrasound.student_full_compare "$teacher" "$teacher_id" "$jobs"
+    ) 9>"$teacher/compare.lock"
+    exit
 fi
 
 [[ $task =~ ^(flow-student(-v2)?)-confirm-([1-9][0-9]*)$ ]]

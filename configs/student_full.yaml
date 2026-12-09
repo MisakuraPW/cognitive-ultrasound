@@ -1,0 +1,7 @@
+name: student-full-v1
+seed: 20261126
+train: null
+development: null
+test: null
+frames: 64
+case_pool: 128

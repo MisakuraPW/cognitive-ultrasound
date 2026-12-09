@@ -13,6 +13,7 @@ from .student_flow import StudentFlow
 from .student_protocol import (
     CANDIDATES,
     CLIP_PROTOCOL,
+    FULL_PROTOCOL,
     METRICS,
     action_stats,
     artifact,
@@ -65,6 +66,13 @@ def mode_summary(output, label, names, steps, weight_hash, gpu):
         rows=rows,
         peak_cuda_bytes=max(r["student_peak_cuda_bytes"] for r in rows),
         stream_s=float(np.mean([r["stream_s"] for r in rows])),
+        end_to_end_s=float(
+            np.mean([r["cold_s"] + r["stream_s"] + r["replay_s"] for r in rows])
+        ),
+        end_to_end_fps=float(
+            sum(r["frames"] for r in rows)
+            / sum(r["cold_s"] + r["stream_s"] + r["replay_s"] for r in rows)
+        ),
     )
     pairs = {}
     references = {}
@@ -93,7 +101,7 @@ def mode_summary(output, label, names, steps, weight_hash, gpu):
 
 def summarize(teacher, output, candidate, phase):
     lock = verified_teacher(teacher)
-    if phase == "develop":
+    if phase in ("develop", "test"):
         gpu = read_json(output / "model_run.json")["gpu"]
         selection = read_json(output / "selected.json")
         weight = output / "selected.pt"
@@ -102,11 +110,11 @@ def summarize(teacher, output, candidate, phase):
             selected_milestone=selection["milestone"],
             training=read_json(output / "training.json"),
         )
-        if lock.get("protocol") == CLIP_PROTOCOL:
+        if lock.get("protocol") in (CLIP_PROTOCOL, FULL_PROTOCOL):
             lineage.update(
                 selected_round=selection["milestone"], stop=selection["stop"]
             )
-        label = "selected"
+        label = "selected" if phase == "develop" else "test"
     else:
         receipt = read_json(output / "confirmation_source.json")
         weight = Path(receipt["folder"]) / "selected.pt"
@@ -131,9 +139,19 @@ def summarize(teacher, output, candidate, phase):
         allocation_stage_seconds=int(os.environ.get("CASL_STUDENT_STAGE_SECONDS", "0")),
         **lineage,
     )
-    file = output / ("development.json" if phase == "develop" else "confirmation.json")
+    file = (
+        output
+        / {
+            "develop": "development.json",
+            "confirm": "confirmation.json",
+            "test": "test.json",
+        }[phase]
+    )
     atomic_json(file, result)
-    table = output / "case_pairs.csv"
+    full_development = lock.get("protocol") == FULL_PROTOCOL and phase == "develop"
+    table = output / (
+        "development_case_pairs.csv" if full_development else "case_pairs.csv"
+    )
     temp = table.with_suffix(".tmp")
     with temp.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
@@ -145,9 +163,20 @@ def summarize(teacher, output, candidate, phase):
                     for r in paired
                 )
     temp.replace(table)
-    report_bundle(output, [file.name, "case_pairs.csv"])
+    if not full_development:
+        members = [file.name, table.name]
+        if phase == "test":
+            members.extend(
+                [
+                    "development.json",
+                    "development_case_pairs.csv",
+                    "independent.json",
+                    "runtime/cache_calibration.json",
+                ]
+            )
+        report_bundle(output, members)
     atomic_json(
-        output / "complete.json",
+        output / ("development_complete.json" if full_development else "complete.json"),
         dict(
             candidate=candidate,
             result_sha256=sha256(file),
@@ -161,7 +190,7 @@ def summarize(teacher, output, candidate, phase):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("phase", choices=("develop", "confirm"))
+    p.add_argument("phase", choices=("develop", "confirm", "test"))
     p.add_argument("--teacher", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--candidate", choices=CANDIDATES, required=True)

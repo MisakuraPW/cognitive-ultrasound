@@ -23,6 +23,7 @@ from .student_flow import (
 from .student_protocol import (
     CANDIDATES,
     CLIP_PROTOCOL,
+    FULL_PROTOCOL,
     GRADIENT_FRAMES,
     MILESTONES,
     RNG_SEED,
@@ -322,7 +323,7 @@ def lock_model_run(output, contract, candidate, device):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("stage", choices=("curve", "develop", "confirm"))
+    p.add_argument("stage", choices=("curve", "develop", "confirm", "test"))
     p.add_argument("--candidate", choices=CANDIDATES, required=True)
     for key in ("teacher", "data", "output"):
         p.add_argument("--" + key, type=Path, required=True)
@@ -351,7 +352,7 @@ def main():
         )
     else:
         lock_model_run(a.output, contract, a.candidate, device)
-    clip_protocol = contract["protocol"] == CLIP_PROTOCOL
+    clip_protocol = contract["protocol"] in (CLIP_PROTOCOL, FULL_PROTOCOL)
     model = StudentFlow(a.candidate, stable=clip_protocol).to(device)
     if a.stage == "curve":
         state = training_run(
@@ -372,7 +373,9 @@ def main():
                 a.output / f"checkpoint-{label}.pt",
                 (2,),
             )
-    elif a.stage == "develop":
+    elif a.stage in ("develop", "test"):
+        if a.stage == "test" and contract["protocol"] != FULL_PROTOCOL:
+            raise ValueError("Full test requires the full protocol")
         chosen = (
             a.output / "selected.pt"
             if clip_protocol
@@ -389,9 +392,9 @@ def main():
             contract,
             a.data,
             device,
-            "selected",
-            "develop",
-            contract["groups"]["develop"],
+            "selected" if a.stage == "develop" else "test",
+            a.stage,
+            contract["groups"][a.stage],
             chosen,
             (1, 2),
         )

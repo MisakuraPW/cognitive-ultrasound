@@ -27,6 +27,7 @@ GRADIENT_FRAMES = 8
 METRICS = ("psnr", "ssim", "unobserved_mae")
 LEGACY_PROTOCOL = "casl-student-architecture-v1"
 CLIP_PROTOCOL = "casl-student-clips-v2"
+FULL_PROTOCOL = "casl-student-full-v1"
 LEGACY_TEACHER = 1930342
 CLIP_FIELDS = (
     ("posterior", "<f4", (2, 112, 112)),
@@ -37,7 +38,7 @@ CLIP_FIELDS = (
 
 
 def role(group):
-    return "train" if group == "train" else "development"
+    return group if group in ("train", "test") else "development"
 
 
 def frames_for(data, group, name):
@@ -253,7 +254,8 @@ def read_case(root, contract, data, group, name, *, verify=True):
     if verify and not committed(file):
         raise ValueError(f"Uncommitted teacher case {name}")
     arrays = archive_arrays(file)
-    validate_arrays(arrays, contract["files"][name]["count"])
+    if group != "test" or contract["protocol"] != FULL_PROTOCOL:
+        validate_arrays(arrays, contract["files"][name]["count"])
     expected_seed = official_seed(contract["seed"], name)
     if int(arrays["seed"]) != expected_seed:
         raise ValueError(f"Teacher case seed changed: {name}")
@@ -267,11 +269,15 @@ def read_case(root, contract, data, group, name, *, verify=True):
 def verified_teacher(root):
     contract = read_json(root / "manifest.json")
     receipt = read_json(root / "complete.json")
-    if contract["protocol"] not in (LEGACY_PROTOCOL, CLIP_PROTOCOL) or receipt[
-        "identity"
-    ] != digest(contract):
+    if contract["protocol"] not in (
+        LEGACY_PROTOCOL,
+        CLIP_PROTOCOL,
+        FULL_PROTOCOL,
+    ) or receipt["identity"] != digest(contract):
         raise ValueError("Invalid or incomplete shared teacher cache")
-    expected = 320 if contract["protocol"] == LEGACY_PROTOCOL else 576
+    expected = {LEGACY_PROTOCOL: 320, CLIP_PROTOCOL: 576, FULL_PROTOCOL: 7517}[
+        contract["protocol"]
+    ]
     if (
         receipt["training_frames"] != contract["training_frames"]
         or receipt["cases"] != expected
@@ -281,6 +287,8 @@ def verified_teacher(root):
         validate_clip_config(contract["clip_config"])
         if receipt.get("clip_shards") != len(contract["groups"]["train"]):
             raise ValueError("Incomplete random-access training cache")
+    if contract["protocol"] == FULL_PROTOCOL and receipt.get("train_cases") != 6985:
+        raise ValueError("Incomplete full teacher cohort")
     return contract
 
 

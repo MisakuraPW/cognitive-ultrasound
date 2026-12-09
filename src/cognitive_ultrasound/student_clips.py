@@ -24,6 +24,7 @@ from .student_protocol import (
     CANDIDATES,
     CLIP_FIELDS,
     CLIP_PROTOCOL,
+    FULL_PROTOCOL,
     artifact,
     grouped_quality,
     verified_teacher,
@@ -74,9 +75,7 @@ class ClipCorpus:
         return self.shards[name]
 
     def batch(self, selections, device):
-        arrays = [
-            self.shard(name)[start : start + self.length] for name, start in selections
-        ]
+        arrays = [self.window(name, start) for name, start in selections]
         mask, pair, scores, packed = (
             np.stack([a[key] for a in arrays], axis=1)
             for key in ("mask", "posterior", "raw_scores", "measurements")
@@ -98,6 +97,9 @@ class ClipCorpus:
             torch.as_tensor(pair, device=device),
             torch.as_tensor(scores, device=device),
         )
+
+    def window(self, name, start):
+        return self.shard(name)[start : start + self.length]
 
 
 def training_noise(config, update, device):
@@ -145,6 +147,8 @@ def clip_loss(model, batch, noise, warmup):
 def update_model(model, optimizer, corpus, update, device):
     cfg = corpus.config
     plan = corpus.plan(update)
+    if hasattr(corpus, "prefetch"):
+        corpus.prefetch(update + 1)
     first, eps, clocks = training_noise(cfg, update, device)
     terms = torch.zeros(5, device=device)
     optimizer.zero_grad(set_to_none=True)
@@ -266,6 +270,7 @@ def train_round(model, corpus, output, device, stage, stamp):
                 v / state["interval_updates"] for v in state["interval_losses"]
             ],
             next_plan_update=state["updates"],
+            cache=corpus.statistics() if hasattr(corpus, "statistics") else None,
         ),
     )
     return weight
@@ -378,7 +383,7 @@ def main():
     parser.add_argument("--validation-seconds", type=float, default=0)
     a = parser.parse_args()
     contract = verified_teacher(a.teacher)
-    if contract["protocol"] != CLIP_PROTOCOL:
+    if contract["protocol"] not in (CLIP_PROTOCOL, FULL_PROTOCOL):
         raise ValueError("Random clips require the independent 512-case protocol")
     if a.stage == "decide":
         decide(a.output, contract, a.round, a.validation_seconds)
@@ -400,8 +405,19 @@ def main():
         revision=(a.output / "revision.txt").read_text().strip(),
     )
     model = StudentFlow(a.candidate, stable=True).to(device)
-    corpus = ClipCorpus(a.teacher, contract)
-    weight = train_round(model, corpus, a.output, device, a.round, stamp)
+    if contract["protocol"] == FULL_PROTOCOL:
+        from .student_full_cache import FullClipCorpus, calibrate
+
+        with FullClipCorpus(a.teacher, contract) as corpus:
+            telemetry = a.output / "runtime" / "cache_calibration.json"
+            if not telemetry.is_file():
+                atomic_json(
+                    telemetry, calibrate(a.teacher, contract, corpus, model, device)
+                )
+            weight = train_round(model, corpus, a.output, device, a.round, stamp)
+    else:
+        corpus = ClipCorpus(a.teacher, contract)
+        weight = train_round(model, corpus, a.output, device, a.round, stamp)
     timed = a.output / "round_acquisition" / f"{a.round}.json"
     started = time.perf_counter()
     run_acquisition(

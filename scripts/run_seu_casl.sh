@@ -23,6 +23,7 @@ usage() {
         '         flow-student-confirm-TEACHER_ID or append -resume-JOB_ID to these student tasks' \
         '         flow-student-v2-teacher flow-student-v2-{a,b,c}-{small,large}-TEACHER_ID' \
         '         flow-student-v2-confirm-TEACHER_ID flow-student-v2-diagnostic' \
+        '         flow-student-full-teacher flow-student-full-{a-small,a-large,b-small,c-small}-TEACHER_ID' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -81,11 +82,15 @@ case ${1:-help} in
         if [[ $task == flow-student-* && $task != *-resume-* ]]; then
             student_prefix=flow-student
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
+            if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
                 :
             elif [[ ${task#"$student_prefix"-} =~ ^([abc]-(small|large)|confirm)-([1-9][0-9]*)$ ]]; then
                 parent_id=${BASH_REMATCH[3]}
                 kind=${BASH_REMATCH[1]}
+                if [[ $student_prefix == flow-student-full && ! $kind =~ ^(a-small|a-large|b-small|c-small)$ ]]; then
+                    usage >&2; exit 2
+                fi
                 teacher_dir="$root/jobs/acceleration/$student_prefix-teacher-$parent_id"
                 prefix="$parent_id|casl-$student_prefix-teacher|"
                 # The completed receipt also supports a successful resume of the original cache.
@@ -147,9 +152,14 @@ case ${1:-help} in
                 partition=$3
                 log_dir="$root/jobs/acceleration"
                 wall=12:00:00
+                cards=1
                 if [[ $task == flow-student-v2-diagnostic ]]; then wall=00:20:00; fi
+                if [[ $task == flow-student-full-* ]]; then wall=36:00:00; fi
+                if [[ $task == flow-student-full-teacher || $task == flow-student-full-teacher-resume-* ]]; then
+                    cards=4
+                fi
                 resources=(--time="$wall" --nodes=1 --ntasks-per-node=1
-                           --cpus-per-task=3 --gres=gpu:1)
+                           --cpus-per-task="$(( 3*cards ))" --gres=gpu:"$cards")
                 ;;
             bf-smoke|bf-train|seqdiff-smoke|seqdiff-train|seqdiff-resume-*|accel-compare|\
             bf-core|seqdiff-core|bf-core-resume-*|seqdiff-core-resume-*|accel-core-test|delay-recon|delay-recon-resume-*|flow-compare|flow-compare-resume-*|sequence-belief|sequence-belief-resume-*)
@@ -218,7 +228,7 @@ case ${1:-help} in
             fi
             if [[ $original == flow-student-* ]]; then
                 case $original in
-                    flow-student-teacher|flow-student-v2-teacher) state=manifest.json ;;
+                    flow-student-teacher|flow-student-v2-teacher|flow-student-full-teacher) state=manifest.json ;;
                     flow-student-confirm-*|flow-student-v2-confirm-*) state=shortlisted.tsv ;;
                     *) state=model_run.json ;;
                 esac
