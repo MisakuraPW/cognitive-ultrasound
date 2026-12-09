@@ -16,7 +16,8 @@ from .provenance import sha256
 from .speedbench import fingerprint
 from .student_casl import cold_archive
 from .student_protocol import (
-    FULL_PROTOCOL,
+    MID_PROTOCOL,
+    LARGE_PROTOCOLS,
     archive_arrays,
     artifact,
     commit_array,
@@ -25,11 +26,30 @@ from .student_protocol import (
 )
 
 POLICY = "casl-student-full-val-500-epoch-v1"
+MID_POLICY = "casl-student-1024-val100-coarse4-v1"
+
+
+def validation_spec(teacher_contract):
+    if teacher_contract.get("protocol") == MID_PROTOCOL:
+        return dict(
+            policy=MID_POLICY,
+            count=100,
+            warm_steps=4,
+            cohort="student_1024.yaml",
+            config="student_1024_validation.json",
+        )
+    return dict(
+        policy=POLICY,
+        count=500,
+        warm_steps=50,
+        cohort="student_full.yaml",
+        config="student_full_validation.json",
+    )
 
 
 def schedule(teacher_contract, config=None):
     cfg = (
-        read_json(ROOT / "configs/student_full_validation.json")
+        read_json(ROOT / "configs" / validation_spec(teacher_contract)["config"])
         if config is None
         else config
     )
@@ -96,14 +116,17 @@ def file_lock(path):
 
 
 def make_lock(data, teacher, teacher_contract):
+    spec = validation_spec(teacher_contract)
     population = lock_cohort(
-        ROOT / "configs/student_full.yaml", ROOT / "configs/splits/split.yaml"
+        ROOT / "configs" / spec["cohort"], ROOT / "configs/splits/split.yaml"
     )
     names = population["cases"]["development"]
+    if teacher_contract["protocol"] == MID_PROTOCOL:
+        names = names[104:204]
     if (
-        teacher_contract["protocol"] != FULL_PROTOCOL
+        teacher_contract["protocol"] not in LARGE_PROTOCOLS
         or teacher_contract["cohort"] != population["identity"]
-        or len(names) != 500
+        or len(names) != spec["count"]
         or set(names) & set(teacher_contract["groups"]["train"])
         or set(names) & set(teacher_contract["groups"]["test"])
         or Path(teacher_contract["data"]) != data.resolve()
@@ -116,7 +139,8 @@ def make_lock(data, teacher, teacher_contract):
             count = z["data/image"].shape[0]
         records[name] = dict(count=count, file=fingerprint(path))
     return dict(
-        protocol=POLICY,
+        protocol=spec["policy"],
+        warm_steps=spec["warm_steps"],
         teacher=digest(teacher_contract),
         cases=names,
         files=records,
@@ -129,30 +153,34 @@ def make_lock(data, teacher, teacher_contract):
 def validation_contract(teacher, contract, *, ready=True):
     root = cache_for(teacher)
     record = read_json(root / "manifest.json")
+    spec = validation_spec(contract)
     if (
         record["teacher"] != digest(contract)
-        or record["protocol"] != POLICY
+        or record["protocol"] != spec["policy"]
+        or record.get("warm_steps", 50) != spec["warm_steps"]
         or record["schedule"] != schedule(contract)
-        or len(record["cases"]) != 500
-        or len(set(record["cases"])) != 500
+        or len(record["cases"]) != spec["count"]
+        or len(set(record["cases"])) != spec["count"]
         or set(record["cases"]) != set(record["files"])
     ):
         raise ValueError("Unexpected full validation identity")
     if ready and read_json(root / "complete.json") != dict(
-        identity=digest(record), cases=500, frames=record["frames"]
+        identity=digest(record), cases=spec["count"], frames=record["frames"]
     ):
         raise ValueError("Incomplete validation cold-start cache")
     return record
 
 
 def training_contract(teacher, contract):
-    if contract["protocol"] != FULL_PROTOCOL:
+    if contract["protocol"] not in LARGE_PROTOCOLS:
         raise ValueError("Full-video validation requires the locked full teacher")
     lock = validation_contract(teacher, contract)
     return dict(
         contract,
         clip_config={**contract["clip_config"], **lock["schedule"]},
-        full_validation=POLICY,
+        full_validation=lock["protocol"],
+        validation_case_count=len(lock["cases"]),
+        validation_warm_steps=lock.get("warm_steps", 50),
         learning_cases=lock["cases"],
         validation_files=lock["files"],
         full_validation_identity=digest(lock),
@@ -165,14 +193,14 @@ def verify_selection(output, lock):
     cfg = lock["schedule"]
     interval = cfg["validation_interval"]
     if (
-        selected.get("validation_policy") != POLICY
+        selected.get("validation_policy") != lock.get("protocol", POLICY)
         or not cfg["minimum_validations"]
         <= len(curve)
         <= cfg["max_updates"] // interval
         or [row["updates"] for row in curve]
         != [interval * i for i in range(1, len(curve) + 1)]
         or any(
-            row["cases"] != 500
+            row["cases"] != len(lock.get("cases", range(500)))
             or row["validation_frames"] != lock["frames"]
             or row["validation_identity"] != digest(lock)
             for row in curve
@@ -221,7 +249,13 @@ def build(data, jobs, teacher, checkpoint, candidate):
         raise ValueError("Archived validation cold source changed")
     engine = None
     order = lock["cases"]
-    shift = {"a-small": 0, "a-large": 125, "b-small": 250, "c-small": 375}[candidate]
+    shift = (
+        len(order)
+        * {"a-small": 0, "a-large": 1, "b-small": 2, "c-small": 3, "existing": 0}[
+            candidate
+        ]
+        // 4
+    )
     for i, name in enumerate(order[shift:] + order[:shift], 1):
         path = artifact(root, "teacher", "validation", name)
         if not path.with_suffix(".json").is_file():
@@ -254,7 +288,7 @@ def build(data, jobs, teacher, checkpoint, candidate):
                         source_sha=old_sha,
                     )
         if i == 1 or i % 50 == 0:
-            emit("FULL_VAL_COLD", candidate=candidate, cases=i, total=500)
+            emit("FULL_VAL_COLD", candidate=candidate, cases=i, total=len(order))
     with file_lock(root / "manifest.lock"):
         if not (root / "complete.json").is_file():
             for name in order:
@@ -268,7 +302,7 @@ def build(data, jobs, teacher, checkpoint, candidate):
                     raise ValueError(f"Incomplete validation case {name}")
             atomic_json(
                 root / "complete.json",
-                dict(identity=digest(lock), cases=500, frames=lock["frames"]),
+                dict(identity=digest(lock), cases=len(order), frames=lock["frames"]),
             )
 
 

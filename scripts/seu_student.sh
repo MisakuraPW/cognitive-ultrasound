@@ -43,11 +43,17 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
-if [[ $task == flow-student-full-teacher ]]; then
+if [[ $task == flow-student-full-teacher || $task == flow-student-1024-teacher ]]; then
     full=("$jax_python" -u -m cognitive_ultrasound.student_full_teacher)
     IFS=, read -r -a devices <<< "${CUDA_VISIBLE_DEVICES:?Expected GPU list assigned by Slurm}"
-    [[ ${#devices[@]} -eq 4 ]]
-    "${full[@]}" prepare "${common[@]}" --output "$out" --count "${#devices[@]}" --config "$PWD/configs/student_full.yaml"
+    if [[ $task == flow-student-1024-teacher ]]; then
+        [[ ${#devices[@]} -eq 1 ]]
+        cohort_args="$PWD/configs/student_1024.yaml"
+    else
+        [[ ${#devices[@]} -eq 4 ]]
+        cohort_args="$PWD/configs/student_full.yaml"
+    fi
+    "${full[@]}" prepare "${common[@]}" --output "$out" --count "${#devices[@]}" --config "$cohort_args"
     mkdir -p -- "$out/shards"
     pids=()
     for rank in "${!devices[@]}"; do
@@ -60,6 +66,17 @@ if [[ $task == flow-student-full-teacher ]]; then
     for pid in "${pids[@]}"; do wait "$pid" || code=1; done
     (( code==0 )) || { echo 'Inspect individual teacher shard logs' >&2; exit 1; }
     exec "${full[@]}" finish --output "$out"
+fi
+
+if [[ $task =~ ^flow-student-1024-existing-([1-9][0-9]*)$ ]]; then
+    teacher="$jobs/flow-student-1024-teacher-${BASH_REMATCH[1]}"
+    "$jax_python" -u -m cognitive_ultrasound.student_full_val "${common[@]}" --teacher "$teacher" --candidate existing
+    existing=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_1024_existing)
+    for candidate in a-small a-large b-small b-large c-small c-large; do
+        "${existing[@]}" acquire --data "$data" --jobs "$jobs" --teacher "$teacher" --output "$out" --candidate "$candidate"
+        "${casl[@]}" existing-validate "${common[@]}" --teacher "$teacher" --output "$out/$candidate"
+    done
+    exec "${existing[@]}" report --data "$data" --jobs "$jobs" --teacher "$teacher" --output "$out"
 fi
 
 if [[ $task == flow-student-v2-teacher ]]; then
@@ -87,7 +104,7 @@ if [[ $task =~ ^flow-student-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
     exec "${report[@]}" develop "${args[@]}"
 fi
 
-if [[ $task =~ ^flow-student-(v2|full)-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
+if [[ $task =~ ^flow-student-(v2|full|1024)-([abc]-(small|large))-([1-9][0-9]*)$ ]]; then
     protocol=${BASH_REMATCH[1]}
     candidate=${BASH_REMATCH[2]}
     teacher_id=${BASH_REMATCH[4]}
@@ -98,7 +115,7 @@ if [[ $task =~ ^flow-student-(v2|full)-([abc]-(small|large))-([1-9][0-9]*)$ ]]; 
         flock -x 9
         "$jax_python" -u -m cognitive_ultrasound.student_full_compare "$teacher" "$teacher_id" "$jobs"
     ) 9>"$teacher/compare.lock"
-    if [[ $protocol == full ]]; then
+    if [[ $protocol != v2 ]]; then
         if [[ -s $out/complete.json ]]; then
             compare_full
             exit
@@ -108,11 +125,11 @@ if [[ $task =~ ^flow-student-(v2|full)-([abc]-(small|large))-([1-9][0-9]*)$ ]]; 
     limit=$("$jax_python" - "$teacher" <<'PY'
 from pathlib import Path
 import sys
-from cognitive_ultrasound.student_protocol import CLIP_PROTOCOL, FULL_PROTOCOL, verified_teacher
+from cognitive_ultrasound.student_protocol import CLIP_PROTOCOL, LARGE_PROTOCOLS, verified_teacher
 contract = verified_teacher(Path(sys.argv[1]))
-assert contract["protocol"] in (CLIP_PROTOCOL,FULL_PROTOCOL)
+assert contract["protocol"] in (CLIP_PROTOCOL,*LARGE_PROTOCOLS)
 cfg = contract["clip_config"]
-if contract["protocol"] == FULL_PROTOCOL:
+if contract["protocol"] in LARGE_PROTOCOLS:
     from cognitive_ultrasound.student_full_val import schedule
     cfg = schedule(contract)
 print(cfg["max_updates"] // cfg["validation_interval"])
@@ -123,7 +140,7 @@ PY
         [[ ! -s $out/validation/$round.json ]] || continue
         "${clips[@]}" train --data "$data" --round "$round" "${args[@]}"
         eval_start=$SECONDS
-        if [[ $protocol == full ]]; then
+        if [[ $protocol != v2 ]]; then
             "${student[@]}" validate-full --data "$data" --round "$round" "${args[@]}"
             eval_start=$SECONDS
             "${casl[@]}" validate-full "${common[@]}" --teacher "$teacher" --output "$out" --round "$round"

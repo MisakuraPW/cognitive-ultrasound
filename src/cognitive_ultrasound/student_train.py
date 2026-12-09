@@ -23,7 +23,8 @@ from .student_flow import (
 from .student_protocol import (
     CANDIDATES,
     CLIP_PROTOCOL,
-    FULL_PROTOCOL,
+    LARGE_PROTOCOLS,
+    MID_PROTOCOL,
     GRADIENT_FRAMES,
     MILESTONES,
     RNG_SEED,
@@ -397,7 +398,7 @@ def main():
         )
     else:
         lock_model_run(a.output, contract, a.candidate, device)
-    clip_protocol = contract["protocol"] in (CLIP_PROTOCOL, FULL_PROTOCOL)
+    clip_protocol = contract["protocol"] in (CLIP_PROTOCOL, *LARGE_PROTOCOLS)
     model = StudentFlow(a.candidate, stable=clip_protocol).to(device)
     if a.stage == "validate-full":
         from .student_full_val import is_formal_round, validation_contract
@@ -447,7 +448,7 @@ def main():
                 (2,),
             )
     elif a.stage in ("develop", "test"):
-        if a.stage == "test" and contract["protocol"] != FULL_PROTOCOL:
+        if a.stage == "test" and contract["protocol"] not in LARGE_PROTOCOLS:
             raise ValueError("Full test requires the full protocol")
         chosen = (
             a.output / "selected.pt"
@@ -473,7 +474,11 @@ def main():
             a.stage,
             contract["groups"][a.stage],
             chosen,
-            (1, 2),
+            (
+                (2,)
+                if a.stage == "test" and contract["protocol"] == MID_PROTOCOL
+                else (1, 2)
+            ),
         )
     else:
         run_acquisition(

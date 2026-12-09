@@ -32,6 +32,7 @@ from .student_protocol import (
     CLIP_PROTOCOL,
     COLD_JOB,
     FULL_PROTOCOL,
+    MID_PROTOCOL,
     archive_arrays,
     artifact,
     commit_array,
@@ -79,8 +80,10 @@ def prepare(data, jobs, checkpoint, output, count, settings):
         raise ValueError("The old 512 cases are not the ordered training prefix")
     train = population["cases"]["train"]
     test = population["cases"]["test"]
-    develop = old["groups"]["develop"]
-    if (len(train), len(develop), len(test)) != (6985, 32, 500):
+    mid = population["name"] == "student-1024-v1"
+    develop = [] if mid else old["groups"]["develop"]
+    expected = (1024, 0, 500) if mid else (6985, 32, 500)
+    if (len(train), len(develop), len(test)) != expected:
         raise ValueError(
             "Expected full official train and test with locked development cases"
         )
@@ -104,7 +107,11 @@ def prepare(data, jobs, checkpoint, output, count, settings):
     cfg = dict(old["clip_config"], seed=old["torch_seed"])
     options = yaml.safe_load(settings.read_text(encoding="utf-8"))
     files = {}
-    groups = dict(train=train, develop=develop, test=test)
+    groups = (
+        dict(train=train, test=test)
+        if mid
+        else dict(train=train, develop=develop, test=test)
+    )
     for group, names in groups.items():
         for name in names:
             path = data / FOLDS[role(group)] / name
@@ -122,7 +129,7 @@ def prepare(data, jobs, checkpoint, output, count, settings):
     for j, pair in enumerate(pair for pair in cases if pair[1] in reused):
         shards[j % count].append(list(pair))
     record = dict(
-        protocol=FULL_PROTOCOL,
+        protocol=MID_PROTOCOL if mid else FULL_PROTOCOL,
         cohort=population["identity"],
         data=str(data.resolve()),
         files=files,
@@ -233,7 +240,6 @@ def fresh_case(engine, entropy, coarse, contract, source, output, data, group, n
         cold = engine.cold(frames[0], official_seed(contract["seed"], name))
     arrays, prediction, warm, _ = teacher_video(engine, frames, cold, entropy, None)
     if group == "test":
-        masks, scores, action, replay_s = reference_for(coarse, engine, frames, cold)
         controls = dict(
             case=name,
             frames=count,
@@ -243,7 +249,6 @@ def fresh_case(engine, entropy, coarse, contract, source, output, data, group, n
                 quality=quality(frames, prediction, arrays["mask"]),
                 warm_action_s=warm[4:-1] or warm,
             ),
-            coarse4=dict(quality=scores, warm_action_s=action, replay_s=replay_s),
         )
         # Test truth and posteriors stay out of the supervised corpus.
         native_mask = arrays["mask"]
@@ -257,8 +262,15 @@ def fresh_case(engine, entropy, coarse, contract, source, output, data, group, n
             measurements=cold["measurement"][:, cold["mask"], 0].T[None],
             posterior=cold["resume_posterior_samples"][..., -1][None],
             native_mask=native_mask,
-            coarse4_mask=masks,
         )
+        if coarse is not None:
+            masks, scores, action, replay_s = reference_for(
+                coarse, engine, frames, cold
+            )
+            arrays["coarse4_mask"] = masks
+            controls["coarse4"] = dict(
+                quality=scores, warm_action_s=action, replay_s=replay_s
+            )
     commit_start = time.perf_counter()
     commit_array(dest, arrays, case=name, count=count, elapsed_s=commit_start - tick)
     write_elapsed = time.perf_counter() - commit_start
@@ -285,13 +297,18 @@ def work(data, jobs, checkpoint, output, rank):
     own = contract["shards"][rank]
     official, entropy = engines(checkpoint)
     gpu = official.jax.devices()[0].device_kind
-    coarse = Official.__new__(Official)
-    coarse.adapter = Adapter(
-        dict(CONFIG, checkpoint=str(checkpoint)),
-        CoarseProfile("jax_coarse4", steps=4, dps=4).variant(),
+    coarse = None
+    if contract["protocol"] == FULL_PROTOCOL:
+        coarse = Official.__new__(Official)
+        coarse.adapter = Adapter(
+            dict(CONFIG, checkpoint=str(checkpoint)),
+            CoarseProfile("jax_coarse4", steps=4, dps=4).variant(),
+        )
+        coarse.jax = coarse.adapter.jax
+    development = (
+        contract["groups"].get("develop") or verified_teacher(old)["groups"]["develop"]
     )
-    coarse.jax = coarse.adapter.jax
-    names = contract["groups"]["develop"][rank * 2 : rank * 2 + 2]
+    names = development[rank * 2 : rank * 2 + 2]
     probe = equivalence(official, entropy, old, data, names)
     emit("FULL_TEACHER_EQUIVALENCE", rank=rank, gpu=gpu, cases=probe)
     reused = set(contract["reused"])

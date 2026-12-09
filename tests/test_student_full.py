@@ -199,7 +199,7 @@ def test_allocation_projection_is_separate_from_scientific_schedule():
     result = allocation_estimate(history, cfg, 88167, now_s=1000, end_s=39_000)
     assert result["remaining_validation_rounds"] == 3
     assert result["additional_complete_rounds_estimate"] == 2
-    assert result["projected_two_mode_test_replay_s"] > 26000
+    assert result["projected_test_replay_s"] > 26000
 
 
 def test_weight_snapshot_can_fall_between_resume_intervals(tmp_path, monkeypatch):

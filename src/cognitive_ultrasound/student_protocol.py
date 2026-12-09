@@ -29,6 +29,8 @@ METRICS = ("psnr", "ssim", "unobserved_mae")
 LEGACY_PROTOCOL = "casl-student-architecture-v1"
 CLIP_PROTOCOL = "casl-student-clips-v2"
 FULL_PROTOCOL = "casl-student-full-v1"
+MID_PROTOCOL = "casl-student-1024-v1"
+LARGE_PROTOCOLS = (FULL_PROTOCOL, MID_PROTOCOL)
 LEGACY_TEACHER = 1930342
 CLIP_FIELDS = (
     ("posterior", "<f4", (2, 112, 112)),
@@ -292,7 +294,7 @@ def read_case(root, contract, data, group, name, *, verify=True):
     if verify and not committed(file):
         raise ValueError(f"Uncommitted teacher case {name}")
     arrays = archive_arrays(file)
-    if group != "test" or contract["protocol"] != FULL_PROTOCOL:
+    if group != "test" or contract["protocol"] not in LARGE_PROTOCOLS:
         validate_arrays(arrays, contract["files"][name]["count"])
     expected_seed = official_seed(contract["seed"], name)
     if int(arrays["seed"]) != expected_seed:
@@ -311,11 +313,15 @@ def verified_teacher(root):
         LEGACY_PROTOCOL,
         CLIP_PROTOCOL,
         FULL_PROTOCOL,
+        MID_PROTOCOL,
     ) or receipt["identity"] != digest(contract):
         raise ValueError("Invalid or incomplete shared teacher cache")
-    expected = {LEGACY_PROTOCOL: 320, CLIP_PROTOCOL: 576, FULL_PROTOCOL: 7517}[
-        contract["protocol"]
-    ]
+    expected = {
+        LEGACY_PROTOCOL: 320,
+        CLIP_PROTOCOL: 576,
+        FULL_PROTOCOL: 7517,
+        MID_PROTOCOL: 1524,
+    }[contract["protocol"]]
     if (
         receipt["training_frames"] != contract["training_frames"]
         or receipt["cases"] != expected
@@ -325,7 +331,11 @@ def verified_teacher(root):
         validate_clip_config(contract["clip_config"])
         if receipt.get("clip_shards") != len(contract["groups"]["train"]):
             raise ValueError("Incomplete random-access training cache")
-    if contract["protocol"] == FULL_PROTOCOL and receipt.get("train_cases") != 6985:
+    expected_train = {FULL_PROTOCOL: 6985, MID_PROTOCOL: 1024}
+    if (
+        contract["protocol"] in LARGE_PROTOCOLS
+        and receipt.get("train_cases") != expected_train[contract["protocol"]]
+    ):
         raise ValueError("Incomplete full teacher cohort")
     return contract
 

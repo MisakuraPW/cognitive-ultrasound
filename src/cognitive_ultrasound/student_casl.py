@@ -19,7 +19,8 @@ from .student_protocol import (
     ATTRIBUTION_JOB,
     CLIP_FIELDS,
     CLIP_PROTOCOL,
-    FULL_PROTOCOL,
+    LARGE_PROTOCOLS,
+    MID_PROTOCOL,
     COLD_JOB,
     LEGACY_TEACHER,
     METRICS,
@@ -379,9 +380,22 @@ def make_teacher(data, jobs, checkpoint, output, config=None):
     emit("STUDENT_TEACHER_COMPLETE", frames=total, path=str(output))
 
 
+def replay_engine(checkpoint, warm_steps):
+    if warm_steps == 50:
+        return Official(checkpoint)
+    if warm_steps != 4:
+        raise ValueError("Unknown fixed-mask reconstruction step count")
+    model = Official.__new__(Official)
+    model.adapter = Adapter(
+        dict(CONFIG, checkpoint=str(checkpoint)),
+        CoarseProfile("jax_coarse4", steps=4, dps=4).variant(),
+    )
+    model.jax = model.adapter.jax
+    return model
+
+
 def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
     contract = verified_teacher(teacher)
-    engine = Official(checkpoint)
     current = {
         f.relative_to(checkpoint).as_posix(): sha256(f)
         for f in checkpoint.rglob("*")
@@ -390,17 +404,18 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
     if current != contract["official"]:
         raise ValueError("Student evaluation backend must equal its frozen teacher")
     full_val = None
-    if phase == "validate-full":
+    if phase in ("validate-full", "existing-validate"):
         from .student_full_val import cache_for, is_formal_round, validation_contract
 
         full_val = validation_contract(teacher, contract)
-        if not is_formal_round(full_val, round_number):
+        if phase == "validate-full" and not is_formal_round(full_val, round_number):
             raise ValueError("Unexpected formal validation round")
-        points = [(f"round-{round_number}", full_val["cases"], (2,))]
+        label = f"round-{round_number}" if phase == "validate-full" else "existing"
+        points = [(label, full_val["cases"], (2,))]
         phase = "validation"
     elif phase == "validate":
         if (
-            contract["protocol"] not in (CLIP_PROTOCOL, FULL_PROTOCOL)
+            contract["protocol"] not in (CLIP_PROTOCOL, *LARGE_PROTOCOLS)
             or round_number is None
             or round_number < 0
         ):
@@ -413,11 +428,14 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
     elif phase == "develop":
         points = [("selected", contract["groups"]["develop"], (1, 2))]
     elif phase == "test":
-        if contract["protocol"] != FULL_PROTOCOL:
+        if contract["protocol"] not in LARGE_PROTOCOLS:
             raise ValueError("Full official test is reserved for the full protocol")
-        points = [("test", contract["groups"]["test"], (1, 2))]
+        nfe = (2,) if contract["protocol"] == MID_PROTOCOL else (1, 2)
+        points = [("test", contract["groups"]["test"], nfe)]
     else:
         points = [("confirm", contract["groups"]["confirm"], (1, 2))]
+    warm = full_val.get("warm_steps", 50) if full_val is not None else 50
+    engine = replay_engine(checkpoint, warm)
     for label, names, steps_list in points:
         for steps in steps_list:
             section = f"{label}-{steps}nfe"
@@ -492,6 +510,7 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
                     acquired_sha=sha256(acquired),
                     references=reference,
                     actual_lines=masks.sum(1).tolist(),
+                    warm_steps=warm,
                 )
                 atomic_json(file, q)
                 if i in (0, len(names) - 1) or (i + 1) % 8 == 0:
@@ -512,6 +531,7 @@ if __name__ == "__main__":
             "curve",
             "validate",
             "validate-full",
+            "existing-validate",
             "develop",
             "confirm",
             "test",

@@ -5,9 +5,10 @@ import sys
 
 from .preparation.common import atomic_json, digest, read_json
 from .provenance import sha256
-from .student_full_val import POLICY, validation_contract, verify_selection
+from .student_full_val import validation_contract, verify_selection
 from .student_protocol import (
-    FULL_PROTOCOL,
+    LARGE_PROTOCOLS,
+    MID_PROTOCOL,
     pair_quality,
     report_bundle,
     verified_teacher,
@@ -18,16 +19,22 @@ MODELS = ("a-small", "a-large", "b-small", "c-small")
 
 def compare(teacher, teacher_id, jobs):
     lock = verified_teacher(teacher)
-    if lock["protocol"] != FULL_PROTOCOL:
+    if lock["protocol"] not in LARGE_PROTOCOLS:
         raise ValueError("Expected a full teacher")
     val = validation_contract(teacher, lock)
+    prefix = (
+        "flow-student-1024" if lock["protocol"] == MID_PROTOCOL else "flow-student-full"
+    )
     paths = {}
     validation = {}
     for candidate in MODELS:
         found = []
-        for path in jobs.glob(f"flow-student-full-{candidate}-{teacher_id}-*"):
+        for path in jobs.glob(f"{prefix}-{candidate}-{teacher_id}-*"):
             file = path / "selected.json"
-            if file.is_file() and read_json(file).get("validation_policy") == POLICY:
+            if (
+                file.is_file()
+                and read_json(file).get("validation_policy") == val["protocol"]
+            ):
                 found.append(path)
         if not found:
             print(
@@ -57,8 +64,9 @@ def compare(teacher, teacher_id, jobs):
     out = teacher / "comparison"
     choice = out / "architecture_selection.json"
     decision = dict(
-        based_on=POLICY,
-        validation_cases=500,
+        based_on=val["protocol"],
+        validation_cases=len(val["cases"]),
+        validation_warm_steps=val.get("warm_steps", 50),
         validation_frames=val["frames"],
         validation_identity=digest(val),
         ranking=order,
@@ -126,13 +134,68 @@ def compare(teacher, teacher_id, jobs):
             modes["2"]["rows"], baseline["rows"]
         )
         rows[name] = record
-    atomic_json(out / "summary.json", dict(teacher=digest(lock), candidates=rows))
+    paired = {}
+    if lock["protocol"] == MID_PROTOCOL:
+        completed = list(
+            d
+            for d in jobs.glob(f"{prefix}-existing-{teacher_id}-*")
+            if (d / "complete.json").is_file()
+        )
+        if len(completed) > 1:
+            raise ValueError("More than one completed existing-weight comparison")
+        if completed:
+            root = completed[0]
+            marker = read_json(root / "complete.json")
+            path = root / "summary.json"
+            old = read_json(path)
+            if (
+                marker["sha256"] != sha256(path)
+                or old["validation"] != digest(val)
+                or old["warm_steps"] != 4
+            ):
+                raise ValueError(
+                    "Existing-weight comparison used different validation conditions"
+                )
+            for candidate, new in rows.items():
+                section = f"round-{new['selected_round']}-2nfe"
+                new_rows = [
+                    read_json(
+                        paths[candidate]
+                        / "replay"
+                        / section
+                        / Path(case).with_suffix(".json")
+                    )
+                    for case in val["cases"]
+                ]
+                baseline_rows = old["candidates"][candidate]["rows"]
+                pairs = pair_quality(new_rows, baseline_rows)
+                paired[candidate] = dict(
+                    cases=len(pairs),
+                    frames=val["frames"],
+                    warm_steps=4,
+                    nfe=2,
+                    pairs=pairs,
+                )
+    atomic_json(
+        out / "summary.json",
+        dict(
+            teacher=digest(lock),
+            candidates=rows,
+            paired_1024_minus_512_validation=paired,
+        ),
+    )
     lines = [
-        "# 全量 CASL 蒸馏 · 官方测试折",
+        (
+            "# 1024 例 CASL 蒸馏 · 官方测试折"
+            if lock["protocol"] == MID_PROTOCOL
+            else "# 全量 CASL 蒸馏 · 官方测试折"
+        ),
         "",
         "500 个完整视频；主比较使用 2 NFE。",
         "",
-        "架构排序按官方 500 例完整验证视频的 PSNR 锁定：" + "、".join(order) + "。",
+        f"架构按 {len(val['cases'])} 例完整验证视频、{val.get('warm_steps',50)} 步暖帧回放的 PSNR 锁定为 "
+        + "、".join(order)
+        + "。测试用 50 步。",
         "",
         "| 骨干 | PSNR | SSIM | 未测 MAE | 动作 p95 ms | 端到端 FPS |",
         "|---|---:|---:|---:|---:|---:|",

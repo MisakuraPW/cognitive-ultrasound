@@ -13,7 +13,8 @@ from .student_flow import StudentFlow
 from .student_protocol import (
     CANDIDATES,
     CLIP_PROTOCOL,
-    FULL_PROTOCOL,
+    LARGE_PROTOCOLS,
+    MID_PROTOCOL,
     METRICS,
     action_stats,
     artifact,
@@ -51,6 +52,7 @@ def mode_summary(output, label, names, steps, weight_hash, gpu):
             or fit["gpu"] != gpu
             or fit["steps"] != steps
             or case["lines"] != 14
+            or (label=="test" and case.get("warm_steps")!=50)
             or any(n != 14 for n in case["actual_lines"])
         ):
             raise ValueError("Student case lineage, weight, or scope changed")
@@ -78,6 +80,8 @@ def mode_summary(output, label, names, steps, weight_hash, gpu):
     references = {}
     reference_gpus = sorted({r["references"]["gpu"] for r in rows})
     for control in ("native", "coarse4"):
+        if control not in rows[0]["references"]:
+            continue
         baseline = [
             dict(
                 case=r["case"],
@@ -110,7 +114,7 @@ def summarize(teacher, output, candidate, phase):
             selected_milestone=selection["milestone"],
             training=read_json(output / "training.json"),
         )
-        if lock.get("protocol") in (CLIP_PROTOCOL, FULL_PROTOCOL):
+        if lock.get("protocol") in (CLIP_PROTOCOL, *LARGE_PROTOCOLS):
             lineage.update(
                 selected_round=selection["milestone"], stop=selection["stop"]
             )
@@ -134,7 +138,11 @@ def summarize(teacher, output, candidate, phase):
         parameters=StudentFlow(candidate).counts(),
         modes={
             str(s): mode_summary(output, label, names, s, weight_hash, gpu)
-            for s in (1, 2)
+            for s in (
+                (2,)
+                if phase == "test" and lock.get("protocol") == MID_PROTOCOL
+                else (1, 2)
+            )
         },
         allocation_stage_seconds=int(os.environ.get("CASL_STUDENT_STAGE_SECONDS", "0")),
         **lineage,
@@ -148,7 +156,7 @@ def summarize(teacher, output, candidate, phase):
         }[phase]
     )
     atomic_json(file, result)
-    full_development = lock.get("protocol") == FULL_PROTOCOL and phase == "develop"
+    full_development = lock.get("protocol") in LARGE_PROTOCOLS and phase == "develop"
     table = output / (
         "development_case_pairs.csv" if full_development else "case_pairs.csv"
     )

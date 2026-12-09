@@ -1,0 +1,7 @@
+name: student-1024-v1
+seed: 20261126
+train: 1024
+development: null
+test: null
+frames: 64
+case_pool: 128

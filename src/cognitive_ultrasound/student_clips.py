@@ -25,7 +25,7 @@ from .student_protocol import (
     CANDIDATES,
     CLIP_FIELDS,
     CLIP_PROTOCOL,
-    FULL_PROTOCOL,
+    LARGE_PROTOCOLS,
     artifact,
     grouped_quality,
     verified_teacher,
@@ -396,11 +396,15 @@ def allocation_estimate(history, cfg, testing_frames, *, now_s, end_s=None):
     training_s = history[-1]["seconds"] - previous_training
     validation_s = history[-1]["validation_seconds"]
     lines_s = history[-1]["committed_replay_s"]
-    test_replay_s = lines_s * 2 * testing_frames / history[-1]["validation_frames"]
+    if history[-1].get("validation_warm_steps", 50) == 4:
+        # Midpoint test has one 2-NFE mode and a different backend cost.
+        test_replay_s = 0.163 * testing_frames
+    else:
+        test_replay_s = lines_s * 2 * testing_frames / history[-1]["validation_frames"]
     segment = dict(
         epoch_training_s=training_s,
         full_validation_s=validation_s,
-        projected_two_mode_test_replay_s=test_replay_s,
+        projected_test_replay_s=test_replay_s,
         remaining_validation_rounds=(cfg["max_updates"] - history[-1]["updates"])
         // cfg["validation_interval"],
     )
@@ -422,8 +426,11 @@ def decide(output, contract, stage, validation_seconds):
     train = read_json(output / "round_training" / f"{stage}.json")
     names = contract["learning_cases"]
     full_validation = contract.get("full_validation")
-    if full_validation and (len(names) != 500 or len(set(names)) != 500):
-        raise ValueError("Only 500 complete validation cases can decide this study")
+    val_count = contract.get("validation_case_count", 500)
+    if full_validation and (len(names) != val_count or len(set(names)) != val_count):
+        raise ValueError(
+            f"Only {val_count} complete validation cases can decide this study"
+        )
     rows = []
     committed_acquisition_seconds = 0.0
     section = f"round-{stage}-2nfe"
@@ -443,6 +450,7 @@ def decide(output, contract, stage, validation_seconds):
         if full_validation and (
             replay["frames"] != contract["validation_files"][name]["count"]
             or len(replay["actual_lines"]) != replay["frames"]
+            or replay["warm_steps"] != contract["validation_warm_steps"]
         ):
             raise ValueError("Formal validation did not cover every frame")
         rows.append(replay)
@@ -464,6 +472,7 @@ def decide(output, contract, stage, validation_seconds):
             validation_policy=full_validation,
             validation_frames=sum(x["frames"] for x in rows),
             validation_identity=contract["full_validation_identity"],
+            validation_warm_steps=contract["validation_warm_steps"],
             committed_acquisition_s=committed_acquisition_seconds,
             committed_replay_s=sum(x["replay_s"] for x in rows),
         )
@@ -474,7 +483,7 @@ def decide(output, contract, stage, validation_seconds):
     history = previous + [current]
     if full_validation and any(
         row["validation_identity"] != contract["full_validation_identity"]
-        or row["cases"] != 500
+        or row["cases"] != val_count
         for row in history
     ):
         raise ValueError("Validation history changed cohorts")
@@ -561,9 +570,9 @@ def main():
     a = parser.parse_args()
     contract = verified_teacher(a.teacher)
     teacher_contract = contract
-    if contract["protocol"] not in (CLIP_PROTOCOL, FULL_PROTOCOL):
+    if contract["protocol"] not in (CLIP_PROTOCOL, *LARGE_PROTOCOLS):
         raise ValueError("Random clips require the independent 512-case protocol")
-    if contract["protocol"] == FULL_PROTOCOL:
+    if contract["protocol"] in LARGE_PROTOCOLS:
         from .student_full_val import training_contract
 
         contract = training_contract(a.teacher, teacher_contract)
@@ -587,7 +596,7 @@ def main():
         revision=(a.output / "revision.txt").read_text().strip(),
     )
     model = StudentFlow(a.candidate, stable=True).to(device)
-    if contract["protocol"] == FULL_PROTOCOL:
+    if contract["protocol"] in LARGE_PROTOCOLS:
         from .student_full_cache import FullClipCorpus, calibrate
 
         with FullClipCorpus(a.teacher, contract) as corpus:

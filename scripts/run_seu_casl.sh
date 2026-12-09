@@ -24,6 +24,7 @@ usage() {
         '         flow-student-v2-teacher flow-student-v2-{a,b,c}-{small,large}-TEACHER_ID' \
         '         flow-student-v2-confirm-TEACHER_ID flow-student-v2-diagnostic' \
         '         flow-student-full-teacher flow-student-full-{a-small,a-large,b-small,c-small}-TEACHER_ID' \
+        '         flow-student-1024-teacher flow-student-1024-{a-small,a-large,b-small,c-small,existing}-TEACHER_ID' \
         '  bash scripts/run_seu_casl.sh status JOB_ID' \
         '  bash scripts/run_seu_casl.sh logs JOB_ID' \
         'Defaults: 6126-24C-192G for CPU jobs, gpu-L20 for the one-GPU smoke test.'
@@ -83,12 +84,17 @@ case ${1:-help} in
             student_prefix=flow-student
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
+            if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
             if [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
                 :
-            elif [[ ${task#"$student_prefix"-} =~ ^([abc]-(small|large)|confirm)-([1-9][0-9]*)$ ]]; then
+            elif [[ ${task#"$student_prefix"-} =~ ^([abc]-(small|large)|confirm|existing)-([1-9][0-9]*)$ ]]; then
                 parent_id=${BASH_REMATCH[3]}
                 kind=${BASH_REMATCH[1]}
                 if [[ $student_prefix == flow-student-full && ! $kind =~ ^(a-small|a-large|b-small|c-small)$ ]]; then
+                    usage >&2; exit 2
+                fi
+                if [[ $student_prefix == flow-student-1024 && ! $kind =~ ^(a-small|a-large|b-small|c-small|existing)$ ]] ||
+                   [[ $student_prefix != flow-student-1024 && $kind == existing ]]; then
                     usage >&2; exit 2
                 fi
                 teacher_dir="$root/jobs/acceleration/$student_prefix-teacher-$parent_id"
@@ -154,13 +160,15 @@ case ${1:-help} in
                 wall=12:00:00
                 cards=1
                 if [[ $task == flow-student-v2-diagnostic ]]; then wall=00:20:00; fi
-                if [[ $task == flow-student-full-* ]]; then wall=36:00:00; fi
+                if [[ $task == flow-student-full-* || $task == flow-student-1024-* ]]; then wall=36:00:00; fi
+                if [[ $task == flow-student-1024-existing-* ]]; then wall=04:00:00; fi
                 if [[ $task == flow-student-full-teacher || $task == flow-student-full-teacher-resume-* ]]; then
                     cards=4
                 fi
                 resources=(--time="$wall" --nodes=1 --ntasks-per-node=1
                            --cpus-per-task="$(( 3*cards ))" --gres=gpu:"$cards")
-                if [[ $task == flow-student-full-* && $task != flow-student-full-teacher* ]]; then
+                if [[ $task == flow-student-full-* && $task != flow-student-full-teacher* ]] ||
+                   [[ $task == flow-student-1024-* && $task != flow-student-1024-teacher* ]]; then
                     resources+=(--requeue --open-mode=append)
                 fi
                 ;;
@@ -235,7 +243,8 @@ case ${1:-help} in
                     exit 2
                 fi
                 case $original in
-                    flow-student-teacher|flow-student-v2-teacher|flow-student-full-teacher) state=manifest.json ;;
+                    flow-student-teacher|flow-student-v2-teacher|flow-student-full-teacher|flow-student-1024-teacher) state=manifest.json ;;
+                    flow-student-1024-existing-*) state=existing_run.json ;;
                     flow-student-confirm-*|flow-student-v2-confirm-*) state=shortlisted.tsv ;;
                     *) state=model_run.json ;;
                 esac
