@@ -29,6 +29,7 @@ from .student_protocol import (
     RNG_SEED,
     artifact,
     choose_checkpoint,
+    compact_validation_trace,
     commit_array,
     committed,
     frames_for,
@@ -273,7 +274,18 @@ def checkpoint_choice(output, contract):
 
 
 def run_acquisition(
-    model, teacher, output, contract, data, device, label, group, names, weight, choices
+    model,
+    teacher,
+    output,
+    contract,
+    data,
+    device,
+    label,
+    group,
+    names,
+    weight,
+    choices,
+    validation=None,
 ):
     model.load_state_dict(load(weight, device)["model"], strict=True)
     model.eval()
@@ -289,9 +301,27 @@ def run_acquisition(
                     raise ValueError(
                         "Committed acquisition belongs to a different student"
                     )
+                if (
+                    validation is not None
+                    and receipt.get("source") != validation["files"][name]["file"]
+                ):
+                    raise ValueError(
+                        "Committed full-validation trace belongs to another source"
+                    )
                 continue
-            arrays = read_case(teacher, contract, data, group, name)
+            started = time.perf_counter()
+            if validation is None:
+                arrays = read_case(teacher, contract, data, group, name)
+            else:
+                from .student_full_val import read_case as read_validation
+
+                arrays = read_validation(teacher, validation, data, name)
             frames = frames_for(data, group, name)
+            if (
+                validation is not None
+                and len(frames) != validation["files"][name]["count"]
+            ):
+                raise ValueError("Validation must cover the complete source video")
             if device.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(device)
             result = acquire(model, frames, arrays, name, steps, device)
@@ -301,8 +331,20 @@ def run_acquisition(
                 audit = acquire(model, changed, arrays, name, steps, device)
                 if not np.array_equal(audit["mask"], result["mask"]):
                     raise AssertionError("Student acquisition used an unacquired pixel")
+            compact = (
+                compact_validation_trace(result, validation["files"][name]["file"])
+                if validation is not None
+                else {}
+            )
             commit_array(
-                file, result, case=name, checkpoint=model_sha, steps=steps, gpu=gpu
+                file,
+                result,
+                case=name,
+                checkpoint=model_sha,
+                steps=steps,
+                gpu=gpu,
+                case_compute_s=time.perf_counter() - started,
+                **compact,
             )
             if i in (0, len(names) - 1) or (i + 1) % 8 == 0:
                 emit("STUDENT_ACQUIRE", section=section, cases=i + 1, total=len(names))
@@ -323,11 +365,14 @@ def lock_model_run(output, contract, candidate, device):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("stage", choices=("curve", "develop", "confirm", "test"))
+    p.add_argument(
+        "stage", choices=("curve", "develop", "confirm", "test", "validate-full")
+    )
     p.add_argument("--candidate", choices=CANDIDATES, required=True)
     for key in ("teacher", "data", "output"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--weight", type=Path)
+    p.add_argument("--round", type=int)
     a = p.parse_args()
     contract = verified_teacher(a.teacher)
     device = configure(False, 3)
@@ -354,7 +399,35 @@ def main():
         lock_model_run(a.output, contract, a.candidate, device)
     clip_protocol = contract["protocol"] in (CLIP_PROTOCOL, FULL_PROTOCOL)
     model = StudentFlow(a.candidate, stable=clip_protocol).to(device)
-    if a.stage == "curve":
+    if a.stage == "validate-full":
+        from .student_full_val import is_formal_round, validation_contract
+
+        val = validation_contract(a.teacher, contract)
+        if not is_formal_round(val, a.round):
+            raise ValueError("Unexpected formal full-validation round")
+        weight = a.output / f"checkpoint-round-{a.round}.pt"
+        state = read_json(a.output / "round_training" / f"{a.round}.json")
+        if state["checkpoint_sha256"] != sha256(weight):
+            raise ValueError("Formal validation weight changed")
+        started = time.perf_counter()
+        run_acquisition(
+            model,
+            a.teacher,
+            a.output,
+            contract,
+            a.data,
+            device,
+            f"round-{a.round}",
+            "validation",
+            val["cases"],
+            weight,
+            (2,),
+            validation=val,
+        )
+        receipt = a.output / "round_acquisition" / f"{a.round}.json"
+        if not receipt.is_file():
+            atomic_json(receipt, dict(seconds=time.perf_counter() - started))
+    elif a.stage == "curve":
         state = training_run(
             model, a.candidate, a.teacher, a.data, a.output, contract, device
         )
@@ -385,6 +458,10 @@ def main():
             selection = read_json(a.output / "selected.json")
             if sha256(chosen) != selection["checkpoint_sha256"]:
                 raise ValueError("Clip selection changed")
+            if a.stage == "test":
+                from .student_full_val import verify_selection, validation_contract
+
+                verify_selection(a.output, validation_contract(a.teacher, contract))
         run_acquisition(
             model,
             a.teacher,

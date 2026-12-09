@@ -167,13 +167,10 @@ def summarize(teacher, output, candidate, phase):
         members = [file.name, table.name]
         if phase == "test":
             members.extend(
-                [
-                    "development.json",
-                    "development_case_pairs.csv",
-                    "independent.json",
-                    "runtime/cache_calibration.json",
-                ]
+                ["selected.json", "independent.json", "runtime/cache_calibration.json"]
             )
+            if (output / "development_complete.json").is_file():
+                members.extend(["development.json", "development_case_pairs.csv"])
         report_bundle(output, members)
     atomic_json(
         output / ("development_complete.json" if full_development else "complete.json"),

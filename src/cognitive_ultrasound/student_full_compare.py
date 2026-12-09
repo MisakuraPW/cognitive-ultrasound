@@ -5,6 +5,7 @@ import sys
 
 from .preparation.common import atomic_json, digest, read_json
 from .provenance import sha256
+from .student_full_val import POLICY, validation_contract, verify_selection
 from .student_protocol import (
     FULL_PROTOCOL,
     pair_quality,
@@ -19,19 +20,59 @@ def compare(teacher, teacher_id, jobs):
     lock = verified_teacher(teacher)
     if lock["protocol"] != FULL_PROTOCOL:
         raise ValueError("Expected a full teacher")
+    val = validation_contract(teacher, lock)
+    paths = {}
+    validation = {}
+    for candidate in MODELS:
+        found = []
+        for path in jobs.glob(f"flow-student-full-{candidate}-{teacher_id}-*"):
+            file = path / "selected.json"
+            if file.is_file() and read_json(file).get("validation_policy") == POLICY:
+                found.append(path)
+        if not found:
+            print(
+                f"Architecture selection waiting for full validation of {candidate}",
+                flush=True,
+            )
+            return
+        if len(found) != 1:
+            raise ValueError(f"Multiple full-validation candidates for {candidate}")
+        root = found[0]
+        selected, best = verify_selection(root, val)
+        paths[candidate] = root
+        validation[candidate] = dict(
+            quality=best["quality"],
+            updates=best["updates"],
+            checkpoint_sha256=selected["checkpoint_sha256"],
+        )
+    order = sorted(
+        validation,
+        key=lambda name: (
+            -validation[name]["quality"]["all"]["psnr"],
+            -validation[name]["quality"]["all"]["ssim"],
+            validation[name]["quality"]["all"]["unobserved_mae"],
+            name,
+        ),
+    )
+    out = teacher / "comparison"
+    choice = out / "architecture_selection.json"
+    decision = dict(
+        based_on=POLICY,
+        validation_cases=500,
+        validation_frames=val["frames"],
+        validation_identity=digest(val),
+        ranking=order,
+        candidates=validation,
+    )
+    if choice.is_file() and read_json(choice) != decision:
+        raise ValueError("The full-validation architecture selection changed")
+    atomic_json(choice, decision)
     report = {}
     for candidate in MODELS:
-        marks = sorted(
-            d
-            for d in jobs.glob(f"flow-student-full-{candidate}-{teacher_id}-*")
-            if (d / "complete.json").is_file()
-        )
-        if not marks:
+        root = paths[candidate]
+        if not (root / "complete.json").is_file():
             print(f"Full comparison waiting for {candidate}", flush=True)
             return
-        if len(marks) != 1:
-            raise ValueError(f"Multiple completed full comparisons for {candidate}")
-        root = marks[0]
         receipt = read_json(root / "complete.json")
         result = read_json(root / "test.json")
         if (
@@ -40,6 +81,8 @@ def compare(teacher, teacher_id, jobs):
             or receipt["cases"] != 500
             or receipt["result_sha256"] != sha256(root / "test.json")
             or receipt["checkpoint_sha256"] != sha256(root / "selected.pt")
+            or receipt["checkpoint_sha256"]
+            != validation[candidate]["checkpoint_sha256"]
             or result["teacher"] != digest(lock)
         ):
             raise ValueError("Full test artifact did not pass validation")
@@ -83,12 +126,13 @@ def compare(teacher, teacher_id, jobs):
             modes["2"]["rows"], baseline["rows"]
         )
         rows[name] = record
-    out = teacher / "comparison"
     atomic_json(out / "summary.json", dict(teacher=digest(lock), candidates=rows))
     lines = [
         "# 全量 CASL 蒸馏 · 官方测试折",
         "",
         "500 个完整视频；主比较使用 2 NFE。",
+        "",
+        "架构排序按官方 500 例完整验证视频的 PSNR 锁定：" + "、".join(order) + "。",
         "",
         "| 骨干 | PSNR | SSIM | 未测 MAE | 动作 p95 ms | 端到端 FPS |",
         "|---|---:|---:|---:|---:|---:|",
@@ -101,7 +145,7 @@ def compare(teacher, teacher_id, jobs):
             f"{m['action']['p95_s']*1000:.2f} | {m['end_to_end_fps']:.2f} |"
         )
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    report_bundle(out, ["summary.json", "report.md"])
+    report_bundle(out, ["architecture_selection.json", "summary.json", "report.md"])
     print(out / "report.md", flush=True)
 
 

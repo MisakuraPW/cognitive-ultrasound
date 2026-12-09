@@ -194,6 +194,33 @@ class FullClipCorpus(ClipCorpus):
                 rss_bytes=psutil.Process().memory_info().rss,
             )
 
+    def coverage(self, updates):
+        """Count distinct supervised physical frames from the immutable sampling plan."""
+        warmup = self.config["warmup"]
+        visits = {name: np.zeros(n, dtype=bool) for name, n in self.count.items()}
+        for update in range(updates):
+            for name, start in self.plan(update):
+                visits[name][start + warmup + 1 : start + self.length] = True
+        used = {name: int(seen.sum()) for name, seen in visits.items()}
+        by_length = sorted(self.names, key=lambda name: (self.count[name], name))
+        quartiles = [
+            dict(
+                cases=len(names),
+                unique_supervised_frames=sum(used[name] for name in names),
+                corpus_frames=sum(self.count[name] for name in names),
+            )
+            for names in np.array_split(by_length, 4)
+            if len(names)
+        ]
+        unique = sum(used.values())
+        return dict(
+            unique_cases=sum(n > 0 for n in used.values()),
+            corpus_cases=len(used),
+            unique_supervised_frames=unique,
+            corpus_frames=sum(self.count.values()),
+            length_quartiles=quartiles,
+        )
+
     def __enter__(self):
         return self
 

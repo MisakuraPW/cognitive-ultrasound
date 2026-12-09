@@ -1,6 +1,7 @@
 """Random case clips, bounded recurrent training, and measured closed-loop early stopping."""
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import time
@@ -216,10 +217,30 @@ def train_round(model, corpus, output, device, stage, stamp):
             raise ValueError("Training environment, schedule, or teacher changed")
         state = restore(saved, model, optimizer)
     previous = target - cfg["validation_interval"]
+    previous_decision = output / "validation" / f"{stage - 1}.json"
     if not previous <= state["updates"] <= target:
         raise ValueError("Stages must be trained in order")
-    if previous and not (output / "validation" / f"{stage - 1}.json").is_file():
+    if previous and not previous_decision.is_file():
         raise ValueError("Previous validation decision is missing")
+    if "lr_factor" in cfg:
+        expected = cfg["learning_rate"]
+        if previous:
+            rate = read_json(previous_decision)["lr_schedule"]
+            if rate["stage"] != stage - 1 or rate["stop"] is not None:
+                raise ValueError(
+                    "Cannot train after a stopped or mismatched validation decision"
+                )
+            expected = rate["next_lr"]
+        if state["updates"] == previous:
+            for group in optimizer.param_groups:
+                group["lr"] = expected
+        elif state.get("epoch_lr") != expected or any(
+            group["lr"] != expected for group in optimizer.param_groups
+        ):
+            raise ValueError(
+                "Resumed optimizer does not match the locked validation-driven rate"
+            )
+        state["epoch_lr"] = expected
     if state["updates"] == previous:
         state["interval_updates"] = 0
         state["interval_losses"] = [0.0] * 5
@@ -239,7 +260,24 @@ def train_round(model, corpus, output, device, stage, stamp):
             state["peak_cuda_bytes"] = max(
                 state["peak_cuda_bytes"], torch.cuda.max_memory_allocated(device)
             )
-        if state["updates"] % CHECKPOINT_INTERVAL == 0 or state["updates"] == target:
+        snapshot_due = (
+            cfg.get("snapshot_interval")
+            and state["updates"] % cfg["snapshot_interval"] == 0
+        )
+        if (
+            snapshot_due
+            or state["updates"] % CHECKPOINT_INTERVAL == 0
+            or state["updates"] == target
+        ):
+            if snapshot_due:
+                save(
+                    output / f"checkpoint-update-{state['updates']}.pt",
+                    dict(
+                        model=model.state_dict(),
+                        identity=stamp,
+                        updates=state["updates"],
+                    ),
+                )
             save(last, checkpoint(model, optimizer, state))
             emit(
                 "STUDENT_CLIP_TRAIN",
@@ -254,6 +292,9 @@ def train_round(model, corpus, output, device, stage, stamp):
         weight, dict(model=model.state_dict(), identity=stamp, updates=state["updates"])
     )
     frames = state["updates"] * cfg["batch"] * cfg["supervised"]
+    exposure = (
+        corpus.coverage(state["updates"]) if hasattr(corpus, "coverage") else None
+    )
     atomic_json(
         report,
         dict(
@@ -271,6 +312,14 @@ def train_round(model, corpus, output, device, stage, stamp):
             ],
             next_plan_update=state["updates"],
             cache=corpus.statistics() if hasattr(corpus, "statistics") else None,
+            coverage=exposure,
+            epochs=(
+                state["updates"] / cfg["updates_per_epoch"]
+                if "updates_per_epoch" in cfg
+                else None
+            ),
+            learning_rate=optimizer.param_groups[0]["lr"],
+            effective_batch=cfg["batch"],
         ),
     )
     return weight
@@ -294,11 +343,89 @@ def stop_decision(history, cfg):
     return best["stage"], stale, stop
 
 
+def plateau_schedule(history, cfg):
+    """Replay the epoch ledger into the same next LR, anchor and patience counters."""
+    lr = cfg["learning_rate"]
+    floor = cfg["min_learning_rate"]
+    stale = 0
+    reductions = 0
+    anchor = float("-inf")
+    trace = []
+    for row in history:
+        if row["learning_rate"] != lr:
+            raise ValueError("Full validation was produced by a different LR schedule")
+        psnr = row["quality"]["all"]["psnr"]
+        if psnr >= anchor + cfg["min_psnr_improvement_db"]:
+            anchor = psnr
+            stale = 0
+        else:
+            stale += 1
+        next_lr = lr
+        stop = None
+        if lr > floor and stale >= cfg["lr_plateau_patience"]:
+            next_lr = max(floor, lr * cfg["lr_factor"])
+            stale = 0
+            reductions += 1
+        if (
+            lr <= floor
+            and stale >= cfg["patience"]
+            and row["stage"] >= cfg["minimum_validations"]
+        ):
+            stop = "plateau_after_lr_recovery"
+        if stop is None and row["updates"] >= cfg["max_updates"]:
+            stop = "budget"
+        trace.append(
+            dict(
+                stage=row["stage"],
+                lr=lr,
+                next_lr=next_lr,
+                plateau_anchor_psnr=anchor,
+                stale=stale,
+                reductions=reductions,
+                stop=stop,
+            )
+        )
+        lr = next_lr
+    best = max(history, key=lambda row: row["quality"]["all"]["psnr"])
+    return best["stage"], trace[-1], trace
+
+
+def allocation_estimate(history, cfg, testing_frames, *, now_s, end_s=None):
+    """Budget Slurm segments from observed costs without changing the training target."""
+    previous_training = history[-2]["seconds"] if len(history) > 1 else 0.0
+    training_s = history[-1]["seconds"] - previous_training
+    validation_s = history[-1]["validation_seconds"]
+    lines_s = history[-1]["committed_replay_s"]
+    test_replay_s = lines_s * 2 * testing_frames / history[-1]["validation_frames"]
+    segment = dict(
+        epoch_training_s=training_s,
+        full_validation_s=validation_s,
+        projected_two_mode_test_replay_s=test_replay_s,
+        remaining_validation_rounds=(cfg["max_updates"] - history[-1]["updates"])
+        // cfg["validation_interval"],
+    )
+    if end_s is not None:
+        remaining = max(0, end_s - now_s)
+        # Reserve a margin for staged I/O and environment restarts.
+        per_round = 1.15 * (training_s + validation_s)
+        segment.update(
+            slurm_remaining_s=remaining,
+            additional_complete_rounds_estimate=(
+                int(remaining // per_round) if per_round > 0 else 0
+            ),
+        )
+    return segment
+
+
 def decide(output, contract, stage, validation_seconds):
     marker = output / "validation" / f"{stage}.json"
     train = read_json(output / "round_training" / f"{stage}.json")
     names = contract["learning_cases"]
+    full_validation = contract.get("full_validation")
+    if full_validation and (len(names) != 500 or len(set(names)) != 500):
+        raise ValueError("Only 500 complete validation cases can decide this study")
     rows = []
+    committed_acquisition_seconds = 0.0
     section = f"round-{stage}-2nfe"
     for name in names:
         replay = read_json(artifact(output, "replay", section, name, ".json"))
@@ -313,7 +440,13 @@ def decide(output, contract, stage, validation_seconds):
             raise ValueError(
                 "Validation changed the trained checkpoint or measured trajectory"
             )
+        if full_validation and (
+            replay["frames"] != contract["validation_files"][name]["count"]
+            or len(replay["actual_lines"]) != replay["frames"]
+        ):
+            raise ValueError("Formal validation did not cover every frame")
         rows.append(replay)
+        committed_acquisition_seconds += acquired.get("case_compute_s", 0.0)
     quality = grouped_quality(rows)
     if not all(np.isfinite(v) for phase in quality.values() for v in phase.values()):
         raise ValueError("Non-finite validation scores")
@@ -326,12 +459,46 @@ def decide(output, contract, stage, validation_seconds):
         validation_acquisition_seconds=acquisition["seconds"],
         validation_replay_seconds=validation_seconds,
     )
+    if full_validation:
+        current.update(
+            validation_policy=full_validation,
+            validation_frames=sum(x["frames"] for x in rows),
+            validation_identity=contract["full_validation_identity"],
+            committed_acquisition_s=committed_acquisition_seconds,
+            committed_replay_s=sum(x["replay_s"] for x in rows),
+        )
     previous = [
         read_json(output / "validation" / f"{i}.json")["result"]
         for i in range(1, stage)
     ]
     history = previous + [current]
-    chosen, stale, stop = stop_decision(history, contract["clip_config"])
+    if full_validation and any(
+        row["validation_identity"] != contract["full_validation_identity"]
+        or row["cases"] != 500
+        for row in history
+    ):
+        raise ValueError("Validation history changed cohorts")
+    cfg = contract["clip_config"]
+    lr_schedule = None
+    trace = None
+    if full_validation and "lr_factor" in cfg:
+        chosen, lr_schedule, trace = plateau_schedule(history, cfg)
+        stale, stop = lr_schedule["stale"], lr_schedule["stop"]
+    else:
+        chosen, stale, stop = stop_decision(history, cfg)
+    if full_validation:
+        deadline = os.environ.get("SLURM_JOB_END_TIME", "")
+        counts = contract["files"]
+        test_frames = sum(counts[name]["count"] for name in contract["groups"]["test"])
+        estimate = allocation_estimate(
+            history,
+            contract["clip_config"],
+            test_frames,
+            now_s=time.time(),
+            end_s=int(deadline) if deadline.isdigit() else None,
+        )
+        atomic_json(output / "validation" / f"{stage}-allocation.json", estimate)
+        emit("FULL_VAL_ALLOCATION", stage=stage, **estimate)
     if stop:
         best = history[chosen - 1]
         weight = output / f"checkpoint-round-{chosen}.pt"
@@ -348,6 +515,7 @@ def decide(output, contract, stage, validation_seconds):
                 stopped=stop,
                 stale_validations=stale,
                 validations=len(history),
+                lr_schedule=trace,
             ),
         )
         atomic_json(
@@ -357,11 +525,19 @@ def decide(output, contract, stage, validation_seconds):
                 curve=history,
                 checkpoint_sha256=best["checkpoint_sha256"],
                 stop=stop,
+                validation_policy=full_validation,
+                lr_schedule=trace,
             ),
         )
     atomic_json(
         marker,
-        dict(result=current, selected_round=chosen, stale_validations=stale, stop=stop),
+        dict(
+            result=current,
+            selected_round=chosen,
+            stale_validations=stale,
+            stop=stop,
+            lr_schedule=lr_schedule,
+        ),
     )
     emit(
         "STUDENT_CLIP_VALIDATION",
@@ -369,6 +545,7 @@ def decide(output, contract, stage, validation_seconds):
         best_round=chosen,
         stale=stale,
         stop=stop,
+        next_lr=lr_schedule["next_lr"] if lr_schedule else None,
         **quality["all"],
     )
 
@@ -383,14 +560,19 @@ def main():
     parser.add_argument("--validation-seconds", type=float, default=0)
     a = parser.parse_args()
     contract = verified_teacher(a.teacher)
+    teacher_contract = contract
     if contract["protocol"] not in (CLIP_PROTOCOL, FULL_PROTOCOL):
         raise ValueError("Random clips require the independent 512-case protocol")
+    if contract["protocol"] == FULL_PROTOCOL:
+        from .student_full_val import training_contract
+
+        contract = training_contract(a.teacher, teacher_contract)
     if a.stage == "decide":
         decide(a.output, contract, a.round, a.validation_seconds)
         return
     device = configure(False, 3)
     torch.manual_seed(contract["clip_config"]["seed"])
-    lock_model_run(a.output, contract, a.candidate, device)
+    lock_model_run(a.output, teacher_contract, a.candidate, device)
     env = environment(device)
     atomic_json(a.output / "runtime" / "training_environment.json", env)
     stamp = dict(
@@ -415,6 +597,7 @@ def main():
                     telemetry, calibrate(a.teacher, contract, corpus, model, device)
                 )
             weight = train_round(model, corpus, a.output, device, a.round, stamp)
+        return
     else:
         corpus = ClipCorpus(a.teacher, contract)
         weight = train_round(model, corpus, a.output, device, a.round, stamp)

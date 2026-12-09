@@ -1,0 +1,11 @@
+{
+  "validation_every_epochs": 1,
+  "max_epochs": 50,
+  "minimum_validations": 8,
+  "patience": 4,
+  "min_psnr_improvement_db": 0.02,
+  "snapshots_per_epoch": 4,
+  "lr_plateau_patience": 3,
+  "lr_factor": 0.5,
+  "min_learning_rate": 0.0000375
+}

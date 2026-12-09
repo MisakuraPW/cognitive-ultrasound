@@ -115,6 +115,10 @@ fi
 
 if [[ $task == flow-student-* ]]; then
     printf '%s\n' "$revision" > "$out/revision.txt"
+    if [[ $task == flow-student-full-* && $task != flow-student-full-teacher ]]; then
+        exec bash scripts/seu_student_segment.sh "$out" bash scripts/seu_student.sh \
+            "$task" "$root" "$data" "$jax_python" "$torch_python" "$out"
+    fi
     exec bash scripts/seu_student.sh "$task" "$root" "$data" "$jax_python" "$torch_python" "$out"
 fi
 

@@ -21,7 +21,7 @@ def main():
     args = parser.parse_args()
     cold = archive_arrays(args.cold)
     case = str(cold["case"])
-    frames = frames_for(args.data, "test", case)
+    frames = frames_for(args.data, str(cold.get("fold", "test")), case)
     if cold["resume_posterior_samples"].shape != (2, 112, 112, 3):
         raise ValueError("Expected a fresh 2-particle CASL cold state")
     mask = cold["mask"]

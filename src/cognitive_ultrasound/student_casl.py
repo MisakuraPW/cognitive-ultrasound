@@ -14,7 +14,7 @@ from .hybrid_contract import case_file, official_seed, sample
 from .preparation.casl import Adapter
 from .preparation.common import atomic_json, digest, emit, read_json
 from .provenance import sha256
-from .speedbench import CoarseProfile, measurements
+from .speedbench import CoarseProfile, fingerprint, measurements
 from .student_protocol import (
     ATTRIBUTION_JOB,
     CLIP_FIELDS,
@@ -32,6 +32,7 @@ from .student_protocol import (
     identity,
     role,
     reusable_teacher,
+    restore_validation_trace,
     validate_arrays,
     verified_teacher,
 )
@@ -388,7 +389,16 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
     }
     if current != contract["official"]:
         raise ValueError("Student evaluation backend must equal its frozen teacher")
-    if phase == "validate":
+    full_val = None
+    if phase == "validate-full":
+        from .student_full_val import cache_for, is_formal_round, validation_contract
+
+        full_val = validation_contract(teacher, contract)
+        if not is_formal_round(full_val, round_number):
+            raise ValueError("Unexpected formal validation round")
+        points = [(f"round-{round_number}", full_val["cases"], (2,))]
+        phase = "validation"
+    elif phase == "validate":
         if (
             contract["protocol"] not in (CLIP_PROTOCOL, FULL_PROTOCOL)
             or round_number is None
@@ -424,30 +434,48 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
                         f"Missing committed acquisition for {section} {name}"
                     )
                 frames = frames_for(data, phase, name)
-                reference = read_json(
-                    artifact(teacher, "references", phase, name, ".json")
-                )
-                cold_file = artifact(teacher, "teacher", phase, name)
-                if (
-                    reference["teacher_case_sha"]
-                    != read_json(cold_file.with_suffix(".json"))["sha256"]
-                ):
-                    raise ValueError("Reference and teacher case receipts differ")
+                if full_val is None:
+                    reference = read_json(
+                        artifact(teacher, "references", phase, name, ".json")
+                    )
+                    cold_file = artifact(teacher, "teacher", phase, name)
+                    if (
+                        reference["teacher_case_sha"]
+                        != read_json(cold_file.with_suffix(".json"))["sha256"]
+                    ):
+                        raise ValueError("Reference and teacher case receipts differ")
+                else:
+                    reference = None
+                    cold_file = artifact(cache_for(teacher), "teacher", phase, name)
+                    if len(frames) != full_val["files"][name]["count"] or not committed(
+                        cold_file
+                    ):
+                        raise ValueError(
+                            "Invalid complete validation video or cold state"
+                        )
                 cold = saved_cold(cold_file)
                 acquired_values = archive_arrays(acquired)
                 masks = acquired_values["mask"]
-                if int(acquired_values["seed"]) != int(
-                    cold["seed"]
-                ) or not np.array_equal(
-                    acquired_values["measurement"],
-                    np.where(masks[:, None, :, None], frames, 0),
+                observed = (
+                    acquired_values["measurement"]
+                    if full_val is None
+                    else restore_validation_trace(
+                        acquired_values,
+                        read_json(acquired.with_suffix(".json")),
+                        frames,
+                        fingerprint(data / "val" / name),
+                    )
+                )
+                if int(acquired_values["seed"]) != int(cold["seed"]) or (
+                    full_val is None
+                    and not np.array_equal(
+                        observed, np.where(masks[:, None, :, None], frames, 0)
+                    )
                 ):
                     raise ValueError(
                         "The replay inputs do not match physically acquired lines"
                     )
-                prediction, _, seconds = replay(
-                    engine, cold, masks, acquired_values["measurement"]
-                )
+                prediction, _, seconds = replay(engine, cold, masks, observed)
                 scores = quality(frames, prediction, masks)
                 times = acquired_values["action_s"].tolist()
                 q = dict(
@@ -478,7 +506,16 @@ def evaluate(data, teacher, checkpoint, output, phase, round_number=None):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument(
-        "stage", choices=("teacher", "curve", "validate", "develop", "confirm", "test")
+        "stage",
+        choices=(
+            "teacher",
+            "curve",
+            "validate",
+            "validate-full",
+            "develop",
+            "confirm",
+            "test",
+        ),
     )
     for key in ("data", "jobs", "checkpoint", "output"):
         p.add_argument("--" + key, type=Path, required=True)

@@ -160,6 +160,9 @@ case ${1:-help} in
                 fi
                 resources=(--time="$wall" --nodes=1 --ntasks-per-node=1
                            --cpus-per-task="$(( 3*cards ))" --gres=gpu:"$cards")
+                if [[ $task == flow-student-full-* && $task != flow-student-full-teacher* ]]; then
+                    resources+=(--requeue --open-mode=append)
+                fi
                 ;;
             bf-smoke|bf-train|seqdiff-smoke|seqdiff-train|seqdiff-resume-*|accel-compare|\
             bf-core|seqdiff-core|bf-core-resume-*|seqdiff-core-resume-*|accel-core-test|delay-recon|delay-recon-resume-*|flow-compare|flow-compare-resume-*|sequence-belief|sequence-belief-resume-*)
@@ -227,6 +230,10 @@ case ${1:-help} in
                 [[ ! -e $folder/complete.json ]] || { echo 'Attribution job is already complete' >&2; exit 2; }
             fi
             if [[ $original == flow-student-* ]]; then
+                if [[ -n $(squeue -h -u "$(id -un)" -j "$prior" -o '%i' 2>/dev/null || true) ]]; then
+                    printf 'Student job %s is already under the scheduler\n' "$prior" >&2
+                    exit 2
+                fi
                 case $original in
                     flow-student-teacher|flow-student-v2-teacher|flow-student-full-teacher) state=manifest.json ;;
                     flow-student-confirm-*|flow-student-v2-confirm-*) state=shortlisted.tsv ;;

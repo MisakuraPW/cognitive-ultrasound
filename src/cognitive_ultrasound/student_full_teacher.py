@@ -418,6 +418,7 @@ def main():
     p.add_argument("--rank", type=int)
     p.add_argument("--case")
     p.add_argument("--seed", type=int)
+    p.add_argument("--fold", choices=("test", "validation"), default="test")
     a = p.parse_args()
     if a.stage == "prepare":
         prepare(a.data, a.jobs, a.checkpoint, a.output, a.count, a.config)
@@ -436,16 +437,17 @@ def main():
             p.error(
                 "independent-cold requires the physical case filename and protocol seed"
             )
-        frames = frames_for(a.data, "test", name)
+        frames = frames_for(a.data, a.fold, name)
         cold = Official(a.checkpoint).cold(frames[0], official_seed(a.seed, name))
         from .preparation.common import atomic_npz
 
-        atomic_npz(a.output, **cold, case=np.asarray(name))
+        atomic_npz(a.output, **cold, case=np.asarray(name), fold=np.asarray(a.fold))
     else:
         cold = archive_arrays(a.output / "independent-cold.npz")
         stream = archive_arrays(a.output / "independent-acquired.npz")
         name = str(cold["case"])
-        frames = frames_for(a.data, "test", name)
+        fold = str(cold.get("fold", "test"))
+        frames = frames_for(a.data, fold, name)
         masks = stream["mask"]
         if not np.array_equal(
             stream["measurement"], np.where(masks[:, None, :, None], frames, 0)
@@ -458,6 +460,7 @@ def main():
             a.output / "independent.json",
             dict(
                 case=name,
+                fold=fold,
                 frames=len(frames),
                 expected_lines=14,
                 weight=str(stream["weight"]),

@@ -1,6 +1,7 @@
 """Immutable data, cache receipts and predeclared shortlisting for student selection."""
 
 import argparse
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -201,6 +202,43 @@ def artifact(root, section, group, name, suffix=".npz"):
 def archive_arrays(file):
     with np.load(file, allow_pickle=False) as source:
         return {field: source[field] for field in source.files}
+
+
+def measurement_digest(measurements):
+    return hashlib.sha256(
+        memoryview(np.ascontiguousarray(measurements)).cast("B")
+    ).hexdigest()
+
+
+def compact_validation_trace(values, source):
+    """Save acquisition indices and a receipt for bitwise-identical replay."""
+    measurement = values.pop("measurement")
+    values["frame_index"] = np.arange(len(measurement), dtype=np.int32)
+    return dict(
+        source=source,
+        measurement_sha256=measurement_digest(measurement),
+        acquisition_index_order="chronological frames, physical angle columns",
+    )
+
+
+def restore_validation_trace(values, receipt, frames, source):
+    masks = values["mask"]
+    if (
+        receipt["source"] != source
+        or not np.array_equal(values["frame_index"], np.arange(len(frames)))
+        or masks.shape != (len(frames), 112)
+        or masks.dtype != bool
+        or not np.all(masks.sum(1) == 14)
+    ):
+        raise ValueError(
+            "Validation acquisition indices or physical data identity changed"
+        )
+    measurements = np.where(masks[:, None, :, None], frames, 0)
+    if measurement_digest(measurements) != receipt["measurement_sha256"]:
+        raise ValueError(
+            "Validation replay could not recover bitwise-identical recorded observations"
+        )
+    return measurements
 
 
 def committed(file):
@@ -415,8 +453,6 @@ def report_bundle(output, files):
         info = tarfile.TarInfo("SHA256.json")
         info.size = len(data)
         bundle.addfile(info, io.BytesIO(data))
-    import hashlib
-
     with tarfile.open(scratch, "r:gz") as bundle:
         for name, checksum in manifest.items():
             if hashlib.sha256(bundle.extractfile(name).read()).hexdigest() != checksum:
