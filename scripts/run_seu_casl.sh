@@ -85,7 +85,10 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
+            if [[ $task == flow-student-belief-probe ]]; then
+                test -s "$root/jobs/acceleration/flow-student-1024-a-large-1937651-1937654/selected.pt"
+                test -s "$root/jobs/acceleration/flow-student-1024-teacher-1937651/complete.json"
+            elif [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
                 :
             elif [[ ${task#"$student_prefix"-} =~ ^([abc]-(small|large)|confirm|existing)-([1-9][0-9]*)$ ]]; then
                 parent_id=${BASH_REMATCH[3]}

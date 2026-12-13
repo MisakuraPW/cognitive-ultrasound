@@ -43,6 +43,13 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-belief-probe ]]; then
+    probe=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.belief_probe)
+    "${probe[@]}" measure "$out" "$data"
+    "$jax_python" -u -m cognitive_ultrasound.belief_lock "$out" "$data" "$PWD/checkpoints/official"
+    exec "${probe[@]}" summarize "$out" "$data"
+fi
+
 if [[ $task == flow-student-full-teacher || $task == flow-student-1024-teacher ]]; then
     full=("$jax_python" -u -m cognitive_ultrasound.student_full_teacher)
     IFS=, read -r -a devices <<< "${CUDA_VISIBLE_DEVICES:?Expected GPU list assigned by Slurm}"
