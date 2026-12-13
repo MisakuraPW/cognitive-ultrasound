@@ -187,7 +187,9 @@ def update_model(model, optimizer, corpus, update, device):
     return (terms / (cfg["batch"] // cfg["microbatch"])).cpu().tolist()
 
 
-def train_round(model, corpus, output, device, stage, stamp):
+def train_round(model, corpus, output, device, stage, stamp, *, update_fn=None):
+    if update_fn is None:
+        update_fn = update_model
     cfg = corpus.config
     target = stage * cfg["validation_interval"]
     if not 1 <= target <= cfg["max_updates"]:
@@ -249,7 +251,7 @@ def train_round(model, corpus, output, device, stage, stamp):
     model.train()
     for update in range(state["updates"], target):
         started = time.perf_counter()
-        losses = update_model(model, optimizer, corpus, update, device)
+        losses = update_fn(model, optimizer, corpus, update, device)
         state["updates"] = update + 1
         state["seconds"] += time.perf_counter() - started
         state["interval_updates"] += 1

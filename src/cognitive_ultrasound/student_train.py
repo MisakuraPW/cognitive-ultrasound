@@ -61,7 +61,10 @@ def case_inputs(arrays, index, device):
 def initial(model, teacher, device, rng):
     first, mask = case_inputs(teacher, 0, device)
     pair = torch.as_tensor(teacher["posterior"][:1], device=device)
-    return model.initialize(pair, mask, first, normal((1, 2, *CHART), device, rng))
+    eps = None if getattr(model, "deterministic", False) else normal(
+        (1, 2, *CHART), device, rng
+    )
+    return model.initialize(pair, mask, first, eps)
 
 
 def train_video(model, optimizer, arrays, name, device, *, training_seed=RNG_SEED):
@@ -226,7 +229,10 @@ def measure_trajectory(model, frames, teacher, name, steps, device):
         begin = time.perf_counter()
         y = torch.as_tensor(measured[-1][..., 0][None].copy(), device=device)
         m = torch.as_tensor(action[None], device=device)
-        eps = to_tokens(normal((1, PARTICLES, *CHART), device, rng), model.layout)
+        eps = (
+            None if getattr(model, "deterministic", False)
+            else to_tokens(normal((1, PARTICLES, *CHART), device, rng), model.layout)
+        )
         state = model.advance(state, y, m, eps, steps)
         action = model.action(state)[0].cpu().numpy()
         timing.append(time.perf_counter() - begin)

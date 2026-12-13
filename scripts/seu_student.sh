@@ -43,6 +43,24 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task =~ ^flow-student-belief-(f1|f2|m7)$ ]]; then
+    kind=${BASH_REMATCH[1]}
+    teacher="$jobs/flow-student-1024-teacher-1937651"
+    adapt=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.belief_adapt)
+    for ((epoch=1;epoch<=12;epoch++)); do
+        [[ ! -s $out/selected.json ]] || break
+        [[ ! -s $out/validation/$epoch.json ]] || continue
+        "${adapt[@]}" train "$kind" "$out" "$data" "$epoch" 0
+        begin=$SECONDS
+        "${casl[@]}" validate-full "${common[@]}" --teacher "$teacher" --output "$out" --round "$epoch"
+        "${adapt[@]}" decide "$kind" "$out" "$data" "$epoch" "$((SECONDS-begin))"
+    done
+    test -s "$out/selected.json"
+    "${adapt[@]}" test "$kind" "$out" "$data" 0 0
+    "${casl[@]}" test "${common[@]}" --teacher "$teacher" --output "$out"
+    exec "${adapt[@]}" report "$kind" "$out" "$data" 0 0
+fi
+
 if [[ $task == flow-student-belief-probe ]]; then
     probe=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.belief_probe)
     "${probe[@]}" measure "$out" "$data"
