@@ -128,6 +128,12 @@ case ${1:-help} in
         fi
         log_dir="$root/jobs/acceptance"
         case $task in
+            belief-cache)
+                partition=${3:-6240-36C-192G}
+                log_dir="$root/jobs/acceleration"
+                [[ -z $(squeue -h -u "$(id -un)" -n casl-belief-cache -o '%i') ]] || exit 2
+                resources=(--time=06:00:00 --nodes=1 --ntasks-per-node=1 --cpus-per-task=4)
+                ;;
             data-prep)
                 partition=${3:-6126-24C-192G}
                 log_dir="$root/jobs/data-prep"
@@ -310,6 +316,12 @@ case ${1:-help} in
             for dependency in vendor/casl vendor/casl/zea; do
                 job_args+=("$(git -C "$repo/$dependency" rev-parse --verify HEAD)")
             done
+        fi
+        if [[ $task == belief-cache ]]; then
+            archive="$root/runtime/belief-${job_args[0]}.tar"
+            git -C "$repo" archive "${job_args[0]}" src > "$archive.$$"
+            mv -f "$archive.$$" "$archive"
+            job_args+=("$(sha256sum "$archive" | cut -d ' ' -f1)")
         fi
         mkdir -p -- "$log_dir"
         printf 'Log directory: %s\n' "$log_dir"
