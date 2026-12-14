@@ -43,6 +43,11 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-belief-predict ]]; then
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.predict_run "$out" "$data"
+    exec "$jax_python" -u -m cognitive_ultrasound.predict_report "$out"
+fi
+
 if [[ $task =~ ^flow-student-belief-(f1|f2|m7)$ ]]; then
     kind=${BASH_REMATCH[1]}
     teacher="$jobs/flow-student-1024-teacher-1937651"
