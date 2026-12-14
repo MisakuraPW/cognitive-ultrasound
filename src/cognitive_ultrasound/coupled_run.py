@@ -102,7 +102,7 @@ def prepare(a, t, old, key, kind, history, solver):
         if len(history) >= 4:
             init = old.copy()
             init[..., 2] = solver.transition(history)
-    elif kind not in ("official", "seq4", "seq8"):
+    elif kind not in ("official", "seq4", "seq8", "seq16"):
         low = anchor
         if kind.startswith("particles"):
             low = a["z"][t].reshape(2, 2, 56, 112).mean(1)

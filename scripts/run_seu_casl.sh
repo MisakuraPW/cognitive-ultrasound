@@ -19,7 +19,7 @@ usage() {
         '         drift-{control,long,residual,adaptive,combined}-PRETRAINED_ID-RANDOM_ID' \
         '         casl-flow-handoff casl-flow-handoff-resume-JOB_ID casl-flow-handoff-reuse-JOB_ID' \
         '         flow-attribution flow-attribution-resume-JOB_ID' \
-        '         belief-cache flow-student-belief-{probe,f1,f2,m7,predict,policy,coupled}' \
+        '         belief-cache flow-student-belief-{probe,f1,f2,m7,predict,policy,coupled,paired500}' \
         '         flow-student-teacher flow-student-{a,b,c}-{small,large}-TEACHER_ID' \
         '         flow-student-confirm-TEACHER_ID or append -resume-JOB_ID to these student tasks' \
         '         flow-student-v2-teacher flow-student-v2-{a,b,c}-{small,large}-TEACHER_ID' \
@@ -86,7 +86,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-(probe|f1|f2|m7|predict|policy|coupled)$ ]]; then
+            if [[ $task =~ ^flow-student-belief-(probe|f1|f2|m7|predict|policy|coupled|paired500)$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-1024-a-large-1937651-1937654/selected.pt"
                 test -s "$root/jobs/acceleration/flow-student-1024-teacher-1937651/complete.json"
             elif [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
@@ -179,7 +179,7 @@ case ${1:-help} in
                            --cpus-per-task="$(( 3*cards ))" --gres=gpu:"$cards")
                 if [[ $task == flow-student-full-* && $task != flow-student-full-teacher* ]] ||
                    [[ $task == flow-student-1024-* && $task != flow-student-1024-teacher* ]] ||
-                   [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled) ]]; then
+                   [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled|paired500) ]]; then
                     resources+=(--requeue --open-mode=append)
                 fi
                 ;;

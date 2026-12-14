@@ -54,6 +54,14 @@ if [[ $task == flow-student-belief-coupled ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.forecast_tables "$out" coupled
 fi
 
+if [[ $task == flow-student-belief-paired500 ]]; then
+    for phase in pilot rest; do
+        env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.paired500 feature "$out" "$data" "$phase"
+        "$jax_python" -u -m cognitive_ultrasound.paired500 evaluate "$out" "$data" "$phase" "$PWD/checkpoints/official"
+    done
+    exec "$jax_python" -u -m cognitive_ultrasound.paired500_report "$out"
+fi
+
 if [[ $task == flow-student-belief-predict ]]; then
     env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.predict_run "$out" "$data"
     exec "$jax_python" -u -m cognitive_ultrasound.predict_report "$out"
