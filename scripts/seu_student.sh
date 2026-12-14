@@ -48,6 +48,12 @@ if [[ $task == flow-student-belief-policy ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.forecast_tables "$out" policy
 fi
 
+if [[ $task == flow-student-belief-coupled ]]; then
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.coupled_cache "$out" "$data"
+    "$jax_python" -u -m cognitive_ultrasound.coupled_run "$out" "$data" "$PWD/checkpoints/official"
+    exec "$jax_python" -u -m cognitive_ultrasound.forecast_tables "$out" coupled
+fi
+
 if [[ $task == flow-student-belief-predict ]]; then
     env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.predict_run "$out" "$data"
     exec "$jax_python" -u -m cognitive_ultrasound.predict_report "$out"

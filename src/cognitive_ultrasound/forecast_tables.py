@@ -124,7 +124,7 @@ def main(out, kind):
             summary[f"swap{k}_{mode}_{h}"] = group
             html += f'<p>K={k} {mode} +{h}　预测分歧 {fmt(group["forecast_minus_current"])}　模拟收益 {fmt(group["expected_minus_current"])}</p>'
     else:
-        files.extend(["pilot.json", "protocol.md"])
+        files.extend(["pilot.json", "protocol.md","calibration.json"])
         html += "<pre>" + (out / "protocol.md").read_text(encoding="utf8") + "</pre>"
     table(
         out / "timing.csv",

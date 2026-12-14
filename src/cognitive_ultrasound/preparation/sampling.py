@@ -83,6 +83,7 @@ def warm_solver(
     seed,
     variant,
     kwargs,
+    clean_adjust=None,
 ):
     import jax
     import jax.numpy as jnp
@@ -120,6 +121,8 @@ def warm_solver(
         # Scalar condition is shared across vmap particles, avoiding vmap-select execution
         # of both branches. No guidance/backward pass runs in the unguided branch.
         gradient, pn, pi = jax.lax.cond(flags[i], guided, unguided, noisy)
+        if clean_adjust is not None:
+            pi = clean_adjust(pi)
         key, child = split_seed(key, 2)
         nxt = model.reverse_diffusion_step(
             initial_noise.shape,
