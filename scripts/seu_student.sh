@@ -43,6 +43,11 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-belief-policy ]]; then
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.forecast_policy "$out" "$data"
+    exec "$jax_python" -u -m cognitive_ultrasound.forecast_tables "$out" policy
+fi
+
 if [[ $task == flow-student-belief-predict ]]; then
     env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.predict_run "$out" "$data"
     exec "$jax_python" -u -m cognitive_ultrasound.predict_report "$out"
