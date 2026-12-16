@@ -19,7 +19,7 @@ usage() {
         '         drift-{control,long,residual,adaptive,combined}-PRETRAINED_ID-RANDOM_ID' \
         '         casl-flow-handoff casl-flow-handoff-resume-JOB_ID casl-flow-handoff-reuse-JOB_ID' \
         '         flow-attribution flow-attribution-resume-JOB_ID' \
-        '         belief-cache flow-student-belief-{probe,f1,f2,m7,predict,policy,coupled,paired500}' \
+        '         belief-cache belief-evolution flow-student-belief-{probe,f1,f2,m7,predict,policy,coupled,paired500}' \
         '         flow-student-teacher flow-student-{a,b,c}-{small,large}-TEACHER_ID' \
         '         flow-student-confirm-TEACHER_ID or append -resume-JOB_ID to these student tasks' \
         '         flow-student-v2-teacher flow-student-v2-{a,b,c}-{small,large}-TEACHER_ID' \
@@ -132,10 +132,10 @@ case ${1:-help} in
         fi
         log_dir="$root/jobs/acceptance"
         case $task in
-            belief-cache)
+            belief-cache|belief-evolution)
                 partition=${3:-6240-36C-192G}
                 log_dir="$root/jobs/acceleration"
-                [[ -z $(squeue -h -u "$(id -un)" -n casl-belief-cache -o '%i') ]] || exit 2
+                [[ -z $(squeue -h -u "$(id -un)" -n casl-$task -o '%i') ]] || exit 2
                 resources=(--time=06:00:00 --nodes=1 --ntasks-per-node=1 --cpus-per-task=4)
                 ;;
             data-prep)
@@ -322,7 +322,7 @@ case ${1:-help} in
                 job_args+=("$(git -C "$repo/$dependency" rev-parse --verify HEAD)")
             done
         fi
-        if [[ $task == belief-cache ]]; then
+        if [[ $task == belief-cache || $task == belief-evolution ]]; then
             archive="$root/runtime/belief-${job_args[0]}.tar"
             git -C "$repo" archive "${job_args[0]}" src > "$archive.$$"
             mv -f "$archive.$$" "$archive"

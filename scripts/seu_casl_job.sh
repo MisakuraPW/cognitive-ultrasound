@@ -36,10 +36,10 @@ check_layout() {
 }
 
 case $task in
-    belief-cache)
+    belief-cache|belief-evolution)
         archive="$root/runtime/belief-$3.tar"
         [[ $(sha256sum "$archive" | cut -d ' ' -f1) == "$4" ]] || exit 2
-        out="$root/jobs/acceleration/belief-cache-$3"
+        out="$root/jobs/acceleration/$task-$3"
         mkdir -p "$out"
         exec 8>"$out/.lock"
         flock -n 8
@@ -47,7 +47,7 @@ case $task in
         export OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 OMP_NUM_THREADS=4 MPLBACKEND=Agg
         cd "$out"
         export PYTHONPATH="$out/src"
-        exec "$env_dir/bin/python" -u -m cognitive_ultrasound.belief_cache "$out" "$target_data"
+        exec "$env_dir/bin/python" -u -m "cognitive_ultrasound.${task//-/_}" "$out" "$target_data"
         ;;
     echolvfm-assets)
         export PYTHONPATH="$PWD/src"
