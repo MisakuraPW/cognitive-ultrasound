@@ -43,6 +43,10 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-belief-extra ]]; then
+    exec "$jax_python" -u -m cognitive_ultrasound.memory_extra "$out" "$data" "$PWD/checkpoints/official"
+fi
+
 if [[ $task == flow-student-belief-calibrate ]]; then
     test -s "$jobs/flow-student-belief-memory-1976135/complete.json"
     env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.calibrate_fm "$out" "$data"
