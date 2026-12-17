@@ -13,7 +13,7 @@ from .hset_report import chosen
 PILOT=3
 ROUTES={"real1":1977746,"dist1":1977747,"continue1":1977748}
 # To enable, commit ONE choice (arm, checkpoint SHA or analytic identity, reference study SHA).
-CHOICE=None
+CHOICE=("score","a5b1014b1acc99bab83fab33fb1614713837d04dc773ab632b8d2187b86a42d3","7a460f8d899c754d775ad37a2928bc0ee1962b4c3d4e446dd2aa69a3bea480cc")
 
 
 def check_choice(arm,weight,study):
