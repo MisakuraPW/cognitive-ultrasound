@@ -62,3 +62,31 @@ def test_restore_and_decompose():
     assert g["mid"]==g["split"]==g["interaction"]==g["baseline"]==0
     assert g["response"]==1 and g["r_seed_cos"]==pytest.approx(1)
     assert res["decision"]["seed_real_lines"]==14
+
+def test_weight_endpoints():
+    from cognitive_ultrasound.belief_response import compare_weights, configure
+    class Net:
+        def __init__(self,x):
+            self.w = [np.full((3,2),x,dtype='float32')]
+        def get_weights(self):
+            return self.w
+        def set_weights(self,w):
+            self.w = [v.copy() for v in w]
+    model = SimpleNamespace(ema_network=Net(1),network=Net(2))
+    stats = compare_weights(model.ema_network.w,model.network.w)
+    assert configure(model,False,stats)['inference']==stats['ema']
+    assert configure(model,True,stats)['inference']==stats['raw']
+    with pytest.raises(ValueError):
+        configure(model,True,stats)
+    class Alt(Fake):
+        def step(self,*args,**kwargs):
+            out = super().step(*args,**kwargs)
+            self.state.posterior_samples = self.state.posterior_samples+.25
+            return out
+    f = Fake()
+    x = np.arange(25,dtype=np.float32)[:,None,None,None]*np.ones((25,112,112,1),np.float32)
+    z = run_case(f,x,{"next_mask":f.current()},lambda t:t.mean((1,2)),Alt())
+    res = metrics(z,np.eye(112)*.9)
+    assert res["full"]["r_weight_msd"]==0
+    assert res["full"]["d_weight_msd"]==.25**2
+    assert res["decision"]["weight_real_lines"]==14

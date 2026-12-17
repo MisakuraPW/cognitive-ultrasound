@@ -24,7 +24,7 @@ from .sampling import VARIANTS, attach_sampler
 
 
 class Adapter:
-    def __init__(self, cfg, variant="reference", method="casl"):
+    def __init__(self, cfg, variant="reference", method="casl", *, preset_transform=None):
         activate("jax")
         import jax
         import keras
@@ -68,13 +68,16 @@ class Adapter:
             ),
         )
         model = None
-        if "guidance_steps" in v or "inference_steps" in v:
+        if preset_transform is not None or "guidance_steps" in v or "inference_steps" in v:
             model = DiffusionModel.from_preset(
                 cfg["checkpoint"],
                 guidance={"name": "dps", "params": {"disable_jit": True}},
                 operator=get_operator_dict(ac),
             )
-            attach_sampler(model, v)
+            if preset_transform is not None:
+                preset_transform(model)
+            if "guidance_steps" in v or "inference_steps" in v:
+                attach_sampler(model, v)
         self.wrapper = None
         if v.get("wrapper"):
             from ..models.diffusion import CASLLoop

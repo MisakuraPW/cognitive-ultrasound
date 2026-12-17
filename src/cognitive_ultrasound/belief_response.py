@@ -43,7 +43,76 @@ def particle(state):
     return z
 
 
-def run_case(engine, x, cold, entropy):
+def tensors(checkpoint):
+    import h5py
+    with h5py.File(checkpoint/"model.weights.h5","r") as f:
+        def collect(name):
+            d = {}
+            def add(k,obj):
+                if isinstance(obj,h5py.Dataset):
+                    d[k] = obj[()]
+            f[name].visititems(add)
+            return d
+        a,b = collect("ema_network"),collect("layers/functional")
+    if a.keys()!=b.keys() or len(a)!=108 or sum(x.size for x in a.values())!=1953507:
+        raise ValueError("unexpected parameter groups")
+    keys = sorted(a)
+    return [a[k] for k in keys],[b[k] for k in keys]
+
+
+def signature(arrays):
+    import hashlib
+    return [hashlib.sha256(str((v.shape,v.dtype.str)).encode()+v.tobytes()).hexdigest() for v in arrays]
+
+
+def compare_weights(a,b):
+    hashes = [signature(l) for l in (a,b)]
+    if len(a)!=len(b) or any(x.shape!=y.shape for x,y in zip(a,b)):
+        raise ValueError("tensor alignment")
+    norm = sum(np.square(x.astype(float)).sum() for x in a)
+    delta = sum(np.square(x.astype(float)-y).sum() for x,y in zip(a,b))
+    return dict(tensors=len(a),parameters=sum(x.size for x in a),
+                changed=sum(x!=y for x,y in zip(*hashes)),relative_l2=float(np.sqrt(delta/norm)),
+                ema=digest(sorted(hashes[0])),raw=digest(sorted(hashes[1])))
+
+
+def configure(model, main, archive):
+    pair = model.ema_network.get_weights(), model.network.get_weights()
+    stats = compare_weights(*pair)
+    if stats!=archive and (any(stats[k]!=archive[k] for k in stats if k!="relative_l2")
+                            or not np.isclose(stats["relative_l2"],archive["relative_l2"],rtol=1e-10)):
+        raise ValueError("loaded networks do not match both archived tensor sets")
+    if main:
+        model.ema_network.set_weights(pair[1])
+    used = model.ema_network.get_weights()
+    if signature(used)!=signature(pair[int(main)]):
+        raise ValueError("wrong inference tensor order")
+    return dict(inference=digest(sorted(signature(used))),ordered=digest(signature(used)))
+
+
+def engines(checkpoint):
+    from .hybrid_casl import Official
+    from .preparation.casl import Adapter
+    from .delayed_casl import CONFIG
+    receipt = compare_weights(*tensors(checkpoint))
+    if receipt["changed"]!=108 or receipt["raw"]==receipt["ema"]:
+        raise ValueError("identical subnets")
+    models = []
+    for main in (False,True):
+        def prepare(model):
+            receipt["main_run" if main else "ema_run"] = configure(model,main,base)
+        base = {k:v for k,v in receipt.items() if not k.endswith("_run")}
+        obj = Official.__new__(Official)
+        obj.adapter = Adapter(dict(CONFIG,checkpoint=str(checkpoint)),preset_transform=prepare)
+        obj.jax = obj.adapter.jax
+        obj.jax.config.update("jax_default_matmul_precision","highest")
+        models.append(obj)
+    if receipt["main_run"]["inference"]!=receipt["raw"] or receipt["ema_run"]["inference"]!=receipt["ema"]:
+        raise ValueError("network mapping")
+    return models[0],models[1],receipt
+
+
+def run_case(engine, x, cold, entropy, alternate=None):
     ad = engine.adapter
     ad.restore(cold)
     mask = cold["next_mask"]
@@ -89,13 +158,33 @@ def run_case(engine, x, cold, entropy):
         q = np.asarray(entropy(engine.jax.numpy.asarray(z)))
         if q.shape != (10, 112) or not np.isfinite(q).all():
             raise ValueError("entropy")
+        extra = {}
+        if alternate is not None:
+            alt = alternate.adapter
+            pairs = []
+            for j in (0,2):
+                alt.state = parent
+                alt.state = alt.clone()
+                for k, arr in alt.arrays().items():
+                    same(arr,snapshot[k])
+                _, raw_action, _, _ = alternate.step(ys[j],mask,collect_action=True)
+                same(alt.state.seed,newkeys[0])
+                if raw_action.sum()!=14:
+                    raise ValueError("alternate action budget")
+                pairs.append((particle(alt.state),raw_action))
+            raw = np.stack([pair[0] for pair in pairs])
+            if np.array_equal(raw,z[[0,2]]):
+                raise ValueError("no weight effect detected")
+            extra = dict(raw_f=raw.mean(1),raw_spread=abs(raw[:,0]-raw[:,1])*.5,
+                         raw_scores=np.asarray(entropy(engine.jax.numpy.asarray(raw))),
+                         raw_action=np.stack([pair[1] for pair in pairs]))
         records.append(dict(mask=mask, y=ys[..., 0], keys=np.stack(keys),
                             out_keys=np.stack(newkeys), prior=m,
                             f=z.mean(1).reshape(2, 5, 112, 112),
                             spread=(abs(z[:, 0]-z[:, 1])*.5).reshape(2, 5, 112, 112),
                             scores=q.reshape(2, 5, 112),
                             action=np.stack(actions).reshape(2, 5, 112),
-                            **snapshot))
+                            **extra, **snapshot))
         mask = next_mask
     return {k: np.stack([r[k] for r in records]) for k in records[0]}
 
@@ -147,6 +236,18 @@ def metrics(z, p):
         vals.update(seeds(*part))
         for i,s in enumerate(stats):
             vals.update({k+str(i):s[k] for k in ("d_gain","r_gain")})
+        if "raw_f" in z and name in ("full","free"):
+            raw_v = z["raw_f"].astype(float)-m[:,None]
+            alt = raw_v.transpose(0,3,1,2)[region]
+            # Only endpoints are evaluated with unaveraged weights.
+            alt = alt[:,[0,0,1,0,1]]
+            other = fit_stats(alt,target)
+            for k in ("d_gain","r_gain","d_cos","r_cos","baseline","response","interaction",
+                      "response_mse","delta_mse"):
+                vals["raw_"+k] = other[k]
+                vals["raw_minus_ema_"+k] = other[k]-stats[0][k]
+            for k,value in seeds(part[0],alt).items():
+                vals[k.replace("seed","weight")] = value
         result[name] = vals
     q = z["scores"].astype(float)
     act = z["action"]
@@ -163,17 +264,22 @@ def metrics(z, p):
         changes[name+"_q"] = corr(q[a],q[b])
         changes[name+"_spread_mae"] = abs(s[a]-s[b]).mean()
         changes[name+"_spread_change"] = (s[a]-s[b]).mean()
+    if "raw_f" in z:
+        for j,k in enumerate(("zero","real")):
+            ix = j*2
+            changes["weight_"+k+"_lines"] = (act[:,0,ix]&z["raw_action"][:,j]).sum(-1).mean()
+            changes["weight_"+k+"_q"] = corr(q[:,0,ix],z["raw_scores"][:,j])
+            changes["weight_"+k+"_spread_mae"] = abs(s[:,0,ix]-z["raw_spread"][:,j]).mean()
     result["decision"] = changes
     return result
 
 
 def main(out, data, checkpoint):
-    from .hybrid_casl import Official
     _, _, _, info, w = setup(out, data)
     if {f.relative_to(checkpoint).as_posix():sha256(f) for f in checkpoint.rglob("*")
             if f.is_file()} != info["official"]:
         raise ValueError("weights")
-    engine = Official(checkpoint)
+    engine, alternate, weights = engines(checkpoint)
     if engine.adapter.variant["initial_step"] != 450:
         raise ValueError("expected 50 warm steps")
     from zea.agent.selection import GreedyEntropy
@@ -181,7 +287,7 @@ def main(out, data, checkpoint):
     entropy = engine.jax.jit(lambda z: engine.jax.numpy.sum(
         selector.compute_pixelwise_entropy(z), axis=1))
     p = matrices(w)[0]["joint"]
-    source = dict(times=TIMES, arms=ARMS, fold=FOLD, history="natural CASL",
+    source = dict(weights=weights, times=TIMES, arms=ARMS, fold=FOLD, history="natural CASL",
                   revision=(out/"revision.txt").read_text().strip(),
                   gpu=engine.jax.devices()[0].device_kind, jax=engine.jax.__version__,
                   old=digest(info), precision="FP32", particles=2, warm=50)
@@ -195,7 +301,7 @@ def main(out, data, checkpoint):
         key = digest([src,source])
         z = fetch(dest,key)
         if z is None:
-            z = run_case(engine,x,cold,entropy)
+            z = run_case(engine,x,cold,entropy,alternate)
             commit_array(dest,z,source=key)
         same(z["mask"],z["resume_mask"][:,0,:,-1])
         same(z["keys"][:,0],z["resume_seed"])
