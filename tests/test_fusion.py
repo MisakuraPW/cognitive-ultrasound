@@ -64,6 +64,30 @@ def test_causal_online_and_reset():
             planner.update(x[:1],~m[-1])
 
 
+def test_external_masks(tmp_path):
+    import pytest
+    from cognitive_ultrasound.fusion_quick import supplied,paired,digest,sha256,atomic_json
+    p=tmp_path/"masks"/"video.npz"
+    p.parent.mkdir()
+    m=np.zeros((5,112),bool)
+    m[:,::8]=True
+    np.savez(p,mask=m)
+    r=dict(git="a"*40,config="b"*64,weights="c"*64,shared=digest({}),case="video.hdf5",
+           source="cold",seed=44,sha256=sha256(p))
+    atomic_json(p.with_suffix(".json"),r)
+    args=(tmp_path,"video.hdf5","cold",{},m,dict(mask=m[0],seed=44))
+    assert np.array_equal(supplied(*args)[0],m)
+    m[1,0]=False
+    np.savez(p,mask=m)
+    with pytest.raises(ValueError):
+        supplied(*args)
+    atomic_json(p.with_suffix(".json"),dict(r,sha256=sha256(p)))
+    with pytest.raises(ValueError):
+        supplied(*args)
+    rows=[dict(case=0,arm=str(i),steps=k,psnr=i,ssim=i,mae=i,unobserved_mae=i) for k in (16,50) for i in range(5)]
+    assert len(paired(rows))==20
+
+
 def test_anonymous_rank():
     import math
     from cognitive_ultrasound.belief_fusion import ranks

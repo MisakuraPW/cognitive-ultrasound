@@ -158,7 +158,8 @@ def run(out,data,checkpoint,stage):
             z=dict(frame=frame,dt=dt)
             commit_array(dest,z,source=key,quality=qa,replay_s=total,cold_pointer=str(artifact(teacher,"teacher","test",n)))
         receipt=read_json(dest.with_suffix(".json"))
-        row=dict(case=i,frames=len(x),replay_s=receipt["replay_s"],**act["stats"])
+        row=dict(case=i,frames=len(x),first_psnr=float(z["frame"][0,0]),
+                 first64_warm_psnr=float(z["frame"][1:64,0].mean()),replay_s=receipt["replay_s"],**act["stats"])
         for tag,d in (("winner",receipt["quality"]),("f0",r["quality"]),("native",r["references"]["native"]["quality"])):
             for seg,metrics in d.items():
                 row.update({f"{tag}_{seg}_{k}":v for k,v in metrics.items()})

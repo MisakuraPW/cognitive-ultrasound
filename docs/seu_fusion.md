@@ -8,6 +8,16 @@ The three selectors start at identical score outputs. Continue1 adds no paramete
 
 Use bash scripts/run_seu_casl.sh submit flow-student-belief-fusion-ARM gpu-L20 with ARM ref, pilot, expand, continue1, real1, dist1, real2 or dist2. Parent IDs are pinned to this study. Each new invocation creates a new output. Use the original allocation for scheduler continuation. Review queue before any submission. Each epoch and each case have independent receipts. The CPU reduction belief-fusion reads the pinned completed jobs. Its index.csv addresses actions.bin in order, one little-endian uint64 per frame, sum of binomial(col_i,i+1) over 14 sorted zero-based angles. No patient filenames in exports.
 
+## Reusable screening after shared references exist
+
+Use the official JAX environment and an allocated node. Pass a fresh output directory with revision.txt containing the checked-out SHA, alongside flow-student-belief-fusion-ref-1977700. The optional candidate directory contains masks/<case stem>.npz with boolean mask [min(N,64),112] including the cold frame and a same-stem JSON receipt. Include sha256 (npz), case (name including .hdf5), seed (cold seed), shared (digest of ref model_run), source (third return of cross_lock.read on that ref), git (40 hex), config and weights (64 hex). Hash the actual producer configuration and weights. A receipt binds provenance, not proof of causal acquisition. Reuse the same output and same arguments after interruption.
+
+```bash
+python -m cognitive_ultrasound.fusion_quick "$out" "$data" "$PWD/checkpoints/official" --count 64 --steps 16 --candidate "method=$method_dir"
+```
+
+Pass --steps 16 50 for both. The stress task tests the three predeclared learned policies and reads existing 50-step archives without regenerating them. Original fixed trajectories for common F0 and score at 16 are verified and reused from 1978013. Wall times for fresh runs and historical timing are distinct. No checkpoint selection from these diagnostics.
+
 ## Execution and reuse
 
 Pilot and expand were replaced by pilot2 and expand2 after an input audit import bug. The 32-case pilot2 is 1977984. The 64-case expand2 is 1978013. The exact trajectory benchmark (engine 1977858, graph repair 1977985) and matched one-step branches (history 1978014) use the same held files. Do not requeue duplicates. The benchmark's F0 graph records are in the original log. The score head uses scatter/gather in place of advanced indexing during capture.

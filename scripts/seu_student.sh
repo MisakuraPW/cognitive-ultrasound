@@ -88,6 +88,10 @@ if [[ $task == flow-student-belief-fusion-final ]]; then
     exit 0
 fi
 
+if [[ $task == flow-student-belief-fusion-stress ]]; then
+    exec "$jax_python" -u -m cognitive_ultrasound.fusion_quick "$out" "$data" "$PWD/checkpoints/official" --steps 16 50 --stress
+fi
+
 if [[ $task == flow-student-belief-fusion-ref ]]; then
     fusion=(-u -m cognitive_ultrasound.fusion_eval "$out" "$data" "$PWD/checkpoints/official")
     "$jax_python" "${fusion[@]}" cold
