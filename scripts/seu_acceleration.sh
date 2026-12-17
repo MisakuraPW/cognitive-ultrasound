@@ -117,7 +117,7 @@ if [[ $task == flow-student-* ]]; then
     printf '%s\n' "$revision" > "$out/revision.txt"
     if [[ $task == flow-student-full-* && $task != flow-student-full-teacher ]] ||
        [[ $task == flow-student-1024-* && $task != flow-student-1024-teacher ]] ||
-       [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra)$ ]]; then
+       [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response)$ ]]; then
         exec bash scripts/seu_student_segment.sh "$out" bash scripts/seu_student.sh \
             "$task" "$root" "$data" "$jax_python" "$torch_python" "$out"
     fi
