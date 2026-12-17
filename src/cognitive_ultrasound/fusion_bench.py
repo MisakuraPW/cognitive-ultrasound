@@ -8,6 +8,7 @@ from .preparation.common import digest,read_json,atomic_json
 from .provenance import sha256
 from .student_protocol import report_bundle
 from .cross_casl import replay
+from .speedbench import fingerprint
 from .predict_report import table
 
 SHARED="flow-student-belief-fusion-ref-1977700"
@@ -35,7 +36,7 @@ def pilot_sources(out,data):
         "a2709bdb26ebe19cc23a45a2b81e148fdfdc7dd9cdede05e5050e3c30ae74bf3"):
         raise ValueError("pilot weights")
     for i,n in enumerate(info["names"]):
-        if hs.fingerprint(data/"val"/n)!=info["files"][n]:
+        if fingerprint(data/"val"/n)!=info["files"][n]:
             raise ValueError("changed case")
         x,a,src=read(out.parent/hs.PREVIOUS,data,n,info)
         r={"f0":hs.baseline(out,n,src)}

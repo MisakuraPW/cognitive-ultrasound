@@ -14,6 +14,17 @@ def test_screen():
 from cognitive_ultrasound.fusion_eval import proxy,population,plan,quality
 
 
+def test_capturable():
+    import torch
+    from cognitive_ultrasound.hset import select
+    from cognitive_ultrasound.fusion_engine import capture_select
+    from cognitive_ultrasound.fusion_bench import fingerprint
+    assert fingerprint(__file__)["bytes"]>0
+    for b in (1,4):
+        s,w=torch.randn(b,112),torch.randn(b,112,112)
+        assert torch.equal(select(s,w)[0],capture_select(s,w))
+
+
 def test_anonymous_rank():
     import math
     from cognitive_ultrasound.belief_fusion import ranks

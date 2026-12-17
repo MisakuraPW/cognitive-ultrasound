@@ -164,6 +164,16 @@ def runjax(out,data,checkpoint):
     atomic_json(out/"jax.json",meta)
 
 
+def capture_select(scores,pairs):
+    import torch
+    used=torch.zeros_like(scores,dtype=torch.bool)
+    for _ in range(14):
+        j=scores.masked_fill(used,-torch.inf).argmax(1,keepdim=True)
+        used.scatter_(1,j,True)
+        scores=scores+pairs.gather(1,j[:,:,None].expand(-1,1,112)).squeeze(1)
+    return used
+
+
 def rungraph(out,data):
     import torch
     from .predict_core import generator,process_noise,packed,reveal,tick
@@ -179,13 +189,15 @@ def rungraph(out,data):
             head=heads[arm]
             def step(z,y,m,eps):
                 v=head.assimilate(model,z,y,m,eps,p)
+                if arm=="score" and torch.cuda.is_current_stream_capturing():
+                    return v,capture_select(*head.selector(v,model.scores(packed(model,v))))
                 return v,head.plan(model,v)[0]
             static=None
             for i,n,x,a,masks in items:
                 x=torch.as_tensor(x[...,0],device=device)
                 init=[torch.as_tensor(q[None],device=device) for q in
                      (a["resume_posterior_samples"][...,-1],a["mask"],a["measurement"][...,0])]
-                for mode in ("eager","graph"):
+                for mode in (("eager",) if arm=="f0" else ("eager","graph")):
                     rng=generator(device,n,"online")
                     start=tick(device)
                     z=from_cold(model,init,rng)
@@ -196,7 +208,8 @@ def rungraph(out,data):
                     states=[]
                     for t in range(1,len(x)):
                         y=reveal(x[t:t+1],m)
-                        if static is None:
+                        capture=0. if arm=="f0" else (capture if static is not None else 0.)
+                        if static is None and arm=="score":
                             tmp=process_noise(model,packed(model,z),generator(device,"capture"))
                             static=[q.clone() for q in (z,y,m,tmp)]
                             mark=tick(device)
@@ -242,6 +255,11 @@ if __name__=="__main__":
     out,data,checkpoint=map(Path,sys.argv[1:4])
     if sys.argv[4]=="jax":
         runjax(out,data,checkpoint)
+    elif sys.argv[4]=="repair":
+        rungraph(out,data)
+        report_bundle(out,["revision.txt","torch.json","online.csv"])
+        atomic_json(out/"complete.json",read_json(out/"analysis_receipt.json"))
+        print("GRAPH_OK",flush=True)
     else:
         try:
             rungraph(out,data)
