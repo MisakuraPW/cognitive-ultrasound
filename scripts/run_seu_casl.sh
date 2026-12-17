@@ -181,7 +181,7 @@ case ${1:-help} in
         fi
         log_dir="$root/jobs/acceptance"
         case $task in
-            belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs)
+            belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs|belief-archive)
                 partition=${3:-6240-36C-192G}
                 log_dir="$root/jobs/acceleration"
                 [[ -z $(squeue -h -u "$(id -un)" -n casl-$task -o '%i') ]] || exit 2
@@ -374,9 +374,11 @@ case ${1:-help} in
                 job_args+=("$(git -C "$repo/$dependency" rev-parse --verify HEAD)")
             done
         fi
-        if [[ $task == belief-cache || $task == belief-evolution || $task == belief-motion || $task == belief-equation || $task == belief-external || $task == belief-fusion || $task == belief-pairs ]]; then
+        if [[ $task == belief-cache || $task == belief-evolution || $task == belief-motion || $task == belief-equation || $task == belief-external || $task == belief-fusion || $task == belief-pairs || $task == belief-archive ]]; then
             archive="$root/runtime/belief-${job_args[0]}.tar"
-            git -C "$repo" archive "${job_args[0]}" src > "$archive.$$"
+            parts=(src)
+            if [[ $task == belief-archive ]]; then parts+=(scripts/quickshow); fi
+            git -C "$repo" archive "${job_args[0]}" "${parts[@]}" > "$archive.$$"
             mv -f "$archive.$$" "$archive"
             job_args+=("$(sha256sum "$archive" | cut -d ' ' -f1)")
         fi

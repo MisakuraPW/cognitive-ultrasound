@@ -36,7 +36,7 @@ check_layout() {
 }
 
 case $task in
-    belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs)
+    belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs|belief-archive)
         archive="$root/runtime/belief-$3.tar"
         [[ $(sha256sum "$archive" | cut -d ' ' -f1) == "$4" ]] || exit 2
         out="$root/jobs/acceleration/$task-$3"
@@ -47,6 +47,30 @@ case $task in
         export OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 OMP_NUM_THREADS=4 MPLBACKEND=Agg
         cd "$out"
         export PYTHONPATH="$out/src"
+        if [[ $task == belief-archive ]]; then
+            export CUDA_VISIBLE_DEVICES="" PYTHONNOUSERSITE=1
+            py="$env_dir/bin/python"
+            printf '%s\n' "$3" > revision.txt
+            "$py" -u scripts/quickshow/make_reference.py "$root/jobs/acceleration" "$out/locked"
+            for pass in first second; do
+                "$py" -u scripts/quickshow/frozen_replay.py "$out/replay" "$target_data" --mode replay96 --folder "$out/locked"
+                cp "$out/replay/summary.json" "$pass.json"
+            done
+            "$py" - <<'PY'
+import json
+from pathlib import Path
+from cognitive_ultrasound.student_protocol import report_bundle
+for idx, part in enumerate(("first", "second")):
+    s=json.loads(Path(part+".json").read_text())
+    if (not s["archive_only"] or s["videos"]!=96 or s["new_rows"]!=(96,0)[idx]
+        or not all(abs(q["delta"])<=1e-7 for q in s["metrics"].values())):
+        raise ValueError("archive replay or resume failed")
+report_bundle(Path("."), ["first.json","second.json","revision.txt"])
+print("ARCHIVE_OK 96 0")
+PY
+            cp analysis_receipt.json complete.json
+            exit 0
+        fi
         exec "$env_dir/bin/python" -u -m "cognitive_ultrasound.${task//-/_}" "$out" "$target_data"
         ;;
     echolvfm-assets)
