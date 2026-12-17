@@ -43,6 +43,20 @@ def test_final_lock_and_full_length(tmp_path):
         sparse(x,m)
 
 
+def test_historical_excludes_shared_cold():
+    import numpy as np
+    from cognitive_ultrasound.fusion_final import historical
+    a=np.zeros((3,112),bool)
+    a[:,:14]=True
+    b=a.copy()
+    b[1:]=np.roll(b[1:],9,axis=1)
+    r=dict(cold_s=2.,replay_s=1.,stream_s=.3,warm_action_s=[.005,.007],
+           references=dict(native=dict(warm_action_s=[.15,.17])))
+    info=historical(r,a,b,a)
+    assert info["native_overlap"]==14 and info["f0_overlap"]==5
+    np.testing.assert_allclose([info["f0_warm_action_s"],info["native_warm_action_s"]],[.006,.16])
+
+
 def test_causal_online_and_reset():
     from test_hset import setup
     from cognitive_ultrasound.fusion_online import OnlinePlanner,acquire

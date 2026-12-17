@@ -123,6 +123,20 @@ def collect(out,data,stage,graph=False):
         atomic_json(out/"mode.json",dict(run=digest(meta),graph=graph,audit=audit))
 
 
+def historical(row,mask,f0,native):
+    """Times are in seconds and use each historical run's own warm trimming."""
+    extra=dict(cold_s=float(row["cold_s"]),f0_replay_s=float(row["replay_s"]),
+               f0_stream_s=float(row["stream_s"]))
+    for tag,ref,other in (("f0",row,f0),("native",row["references"]["native"],native)):
+        if other.shape!=mask.shape or not np.array_equal(mask[0],other[0]):
+            raise ValueError("misaligned historical mask")
+        extra[tag+"_warm_action_s"]=float(np.mean(ref["warm_action_s"]))
+        extra[tag+"_overlap"]=float((mask[1:]&other[1:]).sum(1).mean())
+    if not np.isfinite(list(extra.values())).all():
+        raise ValueError("invalid historical summary")
+    return extra
+
+
 def run(out,data,checkpoint,stage):
     from .hybrid_casl import replay
     teacher,base,c,names,info,meta=contract(out,data)
@@ -131,6 +145,7 @@ def run(out,data,checkpoint,stage):
         raise ValueError("paired hardware required")
     rows=[]
     compact=[]
+    align=[]
     for i,n in enumerate(names[:PILOT] if stage=="pilot" else names):
         x,a,cold,fm,r,src=checked(teacher,base,c,data,n,meta)
         path=artifact(out,"action","test",n)
@@ -151,27 +166,37 @@ def run(out,data,checkpoint,stage):
                     for k,v in old[section].items():
                         if abs(v-r["quality"][section][k])>2e-4:
                             raise ValueError("pilot did not reproduce F0 quality")
+                first=quality(x[1:64],yy[1:64],fm["mask"][1:64])["all"]["psnr"]
             pred,dt,total=replay(e,cold,mask,y)
             qa=quality(x,pred,mask)
             frame=np.array([[v[k] for k in ("psnr","ssim","mae","unobserved_mae")]
                 for t in range(len(x)) for v in [measurements(x[t],pred[t],np.broadcast_to(mask[t,None,:,None],x[t].shape))]])
             z=dict(frame=frame,dt=dt)
+            if i<PILOT:
+                z["f0_prefix"]=np.asarray(first)
             commit_array(dest,z,source=key,quality=qa,replay_s=total,cold_pointer=str(artifact(teacher,"teacher","test",n)))
         receipt=read_json(dest.with_suffix(".json"))
         row=dict(case=i,frames=len(x),first_psnr=float(z["frame"][0,0]),
                  first64_warm_psnr=float(z["frame"][1:64,0].mean()),replay_s=receipt["replay_s"],**act["stats"])
+        row.update(historical(r,mask,fm["mask"],a["native_mask"]))
+        if i<PILOT:
+            align.append(dict(case=i,frames=len(x),warm_count=min(len(x),64)-1,
+                              first64_warm_psnr=float(z["f0_prefix"])))
         for tag,d in (("winner",receipt["quality"]),("f0",r["quality"]),("native",r["references"]["native"]["quality"])):
             for seg,metrics in d.items():
                 row.update({f"{tag}_{seg}_{k}":v for k,v in metrics.items()})
         rows.append(row)
         compact.append((plan["bits"],plan["ms"],z["frame"],z["dt"]))
         print("LOCKED_BACK",i+1,flush=True)
+    if len(align)!=PILOT or not all(np.isfinite(a["first64_warm_psnr"]) for a in align):
+        raise ValueError("pilot alignment")
+    atomic_json(out/"pilot_alignment.json",dict(f0=WEIGHT,run=digest(meta),cases=align))
     if stage=="rest":
         np.savez_compressed(out/"frames.npz",**{k:np.concatenate(values) for k,values in
           zip(("mask","decision_ms","metrics","replay_s"),zip(*compact))})
         table(out/"cases.csv",rows)
         atomic_json(out/"backend.json",dict(frames=sha256(out/"frames.npz"),gpu=e.jax.devices()[0].device_kind))
-        report_bundle(out,["mode.json","model_run.json","backend.json","torch.json","revision.txt","cases.csv"])
+        report_bundle(out,["pilot_alignment.json","mode.json","model_run.json","backend.json","torch.json","revision.txt","cases.csv"])
         atomic_json(out/"complete.json",read_json(out/"analysis_receipt.json"))
         print("LOCKED_OK",len(rows))
 
