@@ -81,7 +81,8 @@ def checked(teacher,base,c,data,n,meta):
     return x,a,cold,fm,r,digest([meta,n,hist["sha256"],old["teacher_case_sha"],digest(r)])
 
 
-def collect(out,data,stage):
+def collect(out,data,stage,graph=False):
+    from .fusion_online import acquire,OnlinePlanner
     import torch
     from .hset_train import rollout,load,Strategy
     from .fusion_train import Fusion
@@ -93,12 +94,14 @@ def collect(out,data,stage):
         head=Strategy("score") if arm=="continue1" else Fusion(heads["score"].state_dict(),p,arm=="real1")
         head.load_state_dict(load(root/"selected.pt"))
         heads[arm]=head.to(p.device).eval()
+    planner=OnlinePlanner(model,heads[arm],p,graph)
+    audit=[]
     for i,n in enumerate(names):
         if (i<PILOT)!=(stage=="pilot"):
             continue
         x,a,cold,fm,r,src=checked(teacher,base,c,data,n,meta)
         path=artifact(out,"action","test",n)
-        if fetch(path,src) is not None:
+        if stage!="pilot" and fetch(path,src) is not None:
             continue
         frames=torch.as_tensor(x[...,0],device=p.device)
         init=[torch.as_tensor(q[None],device=p.device) for q in
@@ -107,12 +110,17 @@ def collect(out,data,stage):
             _,m,_=rollout(model,heads["f0"],frames,init,n,p)
             if not np.array_equal(m.cpu().numpy(),fm["mask"]):
                 raise ValueError("pilot did not reproduce F0 decisions")
-        dt=[]
-        _,m,row=rollout(model,heads[arm],frames,init,n,p,timings=dt)
-        m=m.cpu().numpy()
+        m,dt,row,states=acquire(planner,frames,init,n,audit=stage=="pilot")
+        if stage=="pilot":
+            z,acts,old=rollout(model,heads[arm],frames,init,n,p)
+            if not np.array_equal(m,acts.cpu().numpy()) or not torch.equal(z[:-1],torch.cat(states[1:])):
+                raise ValueError("online state or action changed")
+            audit.append(dict(case=i,prior_ms=old["action_ms"],**row))
         commit_array(path,dict(bits=np.packbits(m,axis=1),ms=np.asarray(dt)),source=src,
                      observed=hashlib.sha256(sparse(x,m).tobytes()).hexdigest(),stats=row)
         print("LOCKED_ACT",i+1,flush=True)
+    if stage=="pilot":
+        atomic_json(out/"mode.json",dict(run=digest(meta),graph=graph,audit=audit))
 
 
 def run(out,data,checkpoint,stage):
@@ -162,7 +170,7 @@ def run(out,data,checkpoint,stage):
           zip(("mask","decision_ms","metrics","replay_s"),zip(*compact))})
         table(out/"cases.csv",rows)
         atomic_json(out/"backend.json",dict(frames=sha256(out/"frames.npz"),gpu=e.jax.devices()[0].device_kind))
-        report_bundle(out,["model_run.json","backend.json","torch.json","revision.txt","cases.csv"])
+        report_bundle(out,["mode.json","model_run.json","backend.json","torch.json","revision.txt","cases.csv"])
         atomic_json(out/"complete.json",read_json(out/"analysis_receipt.json"))
         print("LOCKED_OK",len(rows))
 
@@ -170,7 +178,11 @@ def run(out,data,checkpoint,stage):
 if __name__=="__main__":
     out,data,checkpoint=map(Path,sys.argv[1:4])
     fn,stage=sys.argv[4:]
-    if fn=="act":
-        collect(out,data,stage)
+    if fn in ("act","graph"):
+        if fn=="graph" and stage=="rest":
+            mode=read_json(out/"mode.json")
+            if not mode["graph"] or mode["run"]!=digest(contract(out,data)[-1]):
+                raise ValueError("graph not certified")
+        collect(out,data,stage,graph=fn=="graph")
     else:
         run(out,data,checkpoint,stage)

@@ -53,11 +53,15 @@ class Fusion(Strategy):
         self.line=residual(2)
         self.pair=residual(5)
 
-    def plan(self,model,z):
+    def logits(self,model,z):
         b,w=self.selector(z,model.scores(packed(model,z)))
         x,y=inputs(z,self.p,self.empirical)
         b=b+self.line(x).squeeze(-1).tanh()
         w=w+.25*self.pair(y).squeeze(-1).tanh()
+        return b,w
+
+    def plan(self,model,z):
+        b,w=self.logits(model,z)
         m,o=select(b,w)
         return m,(b,w,o)
 

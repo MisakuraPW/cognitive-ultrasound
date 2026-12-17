@@ -8,4 +8,21 @@ The three selectors start at identical score outputs. Continue1 adds no paramete
 
 Use bash scripts/run_seu_casl.sh submit flow-student-belief-fusion-ARM gpu-L20 with ARM ref, pilot, expand, continue1, real1, dist1, real2 or dist2. Parent IDs are pinned to this study. Each new invocation creates a new output. Use the original allocation for scheduler continuation. Review queue before any submission. Each epoch and each case have independent receipts. The CPU reduction belief-fusion reads the pinned completed jobs. Its index.csv addresses actions.bin in order, one little-endian uint64 per frame, sum of binomial(col_i,i+1) over 14 sorted zero-based angles. No patient filenames in exports.
 
+## Execution and reuse
+
+Pilot and expand were replaced by pilot2 and expand2 after an input audit import bug. The 32-case pilot2 is 1977984. The 64-case expand2 is 1978013. The exact trajectory benchmark (engine 1977858, graph repair 1977985) and matched one-step branches (history 1978014) use the same held files. Do not requeue duplicates. The benchmark's F0 graph records are in the original log. The score head uses scatter/gather in place of advanced indexing during capture.
+
+For a streaming caller load the frozen model and policy in eval mode, pass the float64 kernel on the model device, and reuse the same planner for successive videos. One owner per CUDA stream. Start with [1,2,112,112] FP32 cold posterior samples, [1,112] boolean cold mask, and [1,112,112] FP32 measured values on the model device. Send the returned host action before obtaining each observation. The caller provides [1,112,112] sparse float32 values on device. Observe the original [-1,1] normalization. Unmeasured entries are masked again. A new start resets the RNG. Clone snapshots before another replay. Only graph buffers have static addresses, the allocator and optional diagnostics can allocate separately.
+
+```python
+from cognitive_ultrasound.fusion_online import OnlinePlanner
+planner = OnlinePlanner(model, head, p, graph=True)
+action = planner.start(name, cold_pair, cold_mask, cold_measurement)
+for _ in range(n_frames - 1):
+    measured = device_acquire(action)
+    action = planner.update(measured, action)
+```
+
+For final evaluation the committed CHOICE is disabled until a single pre-test candidate is locked. After explicit authorization commit one tuple of arm, verified checkpoint SHA256 and shared-study digest in fusion_final.py. The only submission command is bash scripts/run_seu_casl.sh submit flow-student-belief-fusion-final gpu-A6000. Use 3 full pilot videos from test, reuse accepted results. Compare original F0 masks, historical all-frame quality and all segments, and candidate decisions and decision-relevant particle states versus eager. A failed graph process falls back to a new eager process. Read mode.json, individual action receipts and any graph-fallback.txt. F0 and native reports include the first frame, unlike the 160-case validation protocol. The pilot never selects a checkpoint. This is a historically used test fold.
+
 Quick screening compares 4 and 16 guided updates across the same warm interval as 50. Pilot uses archived HSET F0, score, structured and both fixed planners. Require matching signs of all average PSNR differences vs F0, mean absolute gap error at most 0.05 dB and case sign agreement at least 70%. Check on the new first 64 using four shared references. Never choose a different step count using the latter data. Warm times synchronize through host output. First warm time includes tracing when needed. Cached 50-step routines may lack complete wall time. Report missing boundaries explicitly. No replacement of formal 50-step evaluation.

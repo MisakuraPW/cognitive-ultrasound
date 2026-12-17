@@ -73,9 +73,16 @@ if [[ $task == flow-student-belief-fusion-history ]]; then
 fi
 
 if [[ $task == flow-student-belief-fusion-final ]]; then
+    online=graph
     for stage in pilot rest; do
         final=(-u -m cognitive_ultrasound.fusion_final "$out" "$data" "$PWD/checkpoints/official")
-        env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${final[@]}" act "$stage"
+        if ! env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${final[@]}" "$online" "$stage"; then
+            [[ $online == graph ]] || exit 1
+            echo "Graph path failed in $stage. Restarting with eager in a fresh process."
+            echo "$stage" >> "$out/graph-fallback.txt"
+            online=act
+            env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${final[@]}" act "$stage"
+        fi
         "$jax_python" "${final[@]}" back "$stage"
     done
     exit 0

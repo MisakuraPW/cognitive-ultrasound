@@ -43,6 +43,27 @@ def test_final_lock_and_full_length(tmp_path):
         sparse(x,m)
 
 
+def test_causal_online_and_reset():
+    from test_hset import setup
+    from cognitive_ultrasound.fusion_online import OnlinePlanner,acquire
+    from cognitive_ultrasound.hset_train import rollout,Strategy
+    from cognitive_ultrasound.fusion_train import Fusion
+    import torch,pytest
+    _,items,model,p=setup()
+    x=items[0][0]
+    init=[q[:1] for q in items[1:4]]
+    head=Strategy("score").eval()
+    for h in (head,Fusion(head.state_dict(),p,True).eval()):
+        planner=OnlinePlanner(model,h,p)
+        m,_,_,states=acquire(planner,x,init,"test",audit=True)
+        z,a,_=rollout(model,h,x,init,"test",p)
+        assert np.array_equal(m,a.numpy()) and torch.equal(z[:-1],torch.cat(states[1:]))
+        changed=x.masked_fill(~a[:,None],1e6)
+        assert np.array_equal(m,acquire(planner,changed,init,"test")[0])
+        with pytest.raises(ValueError):
+            planner.update(x[:1],~m[-1])
+
+
 def test_anonymous_rank():
     import math
     from cognitive_ultrasound.belief_fusion import ranks
