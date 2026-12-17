@@ -72,6 +72,12 @@ if [[ $task == flow-student-belief-fusion-history ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.fusion_history "$out" "$data" "$PWD/checkpoints/official"
 fi
 
+if [[ $task == flow-student-belief-fusion-projection ]]; then
+    proj=(-u -m cognitive_ultrasound.fusion_projection "$out" "$data" "$PWD/checkpoints/official")
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${proj[@]}" actions
+    exec "$jax_python" "${proj[@]}" back
+fi
+
 if [[ $task == flow-student-belief-fusion-long ]]; then
     long=(-u -m cognitive_ultrasound.fusion_long "$out" "$data" "$PWD/checkpoints/official")
     "$jax_python" "${long[@]}" cold
