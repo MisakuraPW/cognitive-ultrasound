@@ -20,10 +20,17 @@ def population(full):
     return full[104:168],full[204:364]
 
 
-def setup(out,data):
+def long_population(full):
+    population(full)
+    return full[364:428]
+
+
+def setup(out,data,*,long=False):
     root,base,c,v=locked(out,data)
     ident,full,_=plan()
     dev,names=population(full)
+    if long:
+        names=long_population(full)
     old=out.parent/SCORE
     h=read_json(old/"model_run.json")
     if (chosen(old)["weights"]!=SHA or h["f0"]!=WEIGHT or h["arm"]!="score" or
@@ -35,6 +42,8 @@ def setup(out,data):
               files={n:fingerprint(data/"val"/n) for n in names},kernel=h["kernel"],
               arms=list(REF),revision=(out/"revision.txt").read_text().strip(),
               precision="fp32",particles=4,nfe=2,lines=14,backend=[500,50])
+    if long:
+        info.update(cap=None,arms=["f0","score"],backend=[500,50,16],window=450,full_video=True)
     bind(out,info)
     return base,info
 
@@ -46,9 +55,9 @@ def official(checkpoint,info):
     return Official(checkpoint)
 
 
-def cold_starts(out,data,checkpoint):
+def cold_starts(out,data,checkpoint,*,long=False):
     from .student_casl import cold_archive
-    _,info=setup(out,data)
+    _,info=setup(out,data,long=long)
     _,_,c,_=locked(out,data)
     old=out.parent/("casl-flow-handoff-"+str(c["cold_job"]))
     if sha256(old/"manifest.json")!=c["cold_source_manifest"]:
@@ -87,7 +96,7 @@ def policies(out,base,info):
     return model,p,heads
 
 
-def actions(out,data,shared,info,model,p,heads,record,limit):
+def actions(out,data,shared,info,model,p,heads,record,limit,*,full=False):
     import torch
     from .hset_train import rollout
     from .cross_fm import measure
@@ -95,7 +104,7 @@ def actions(out,data,shared,info,model,p,heads,record,limit):
     for i,n in enumerate(info["names"][:limit]):
         if fingerprint(data/"val"/n)!=info["files"][n]:
             raise ValueError("input changed")
-        x,a,src=read(shared,data,n,info)
+        x,a,src=read(shared,data,n,info,full=full)
         x=torch.as_tensor(x[...,0],device=p.device)
         init=[torch.as_tensor(q[None],device=p.device) for q in
               (a["resume_posterior_samples"][...,-1],a["mask"],a["measurement"][...,0])]

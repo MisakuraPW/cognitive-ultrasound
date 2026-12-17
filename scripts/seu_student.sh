@@ -72,6 +72,13 @@ if [[ $task == flow-student-belief-fusion-history ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.fusion_history "$out" "$data" "$PWD/checkpoints/official"
 fi
 
+if [[ $task == flow-student-belief-fusion-long ]]; then
+    long=(-u -m cognitive_ultrasound.fusion_long "$out" "$data" "$PWD/checkpoints/official")
+    "$jax_python" "${long[@]}" cold
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${long[@]}" actions
+    exec "$jax_python" "${long[@]}" replay
+fi
+
 if [[ $task == flow-student-belief-fusion-final ]]; then
     online=graph
     for stage in pilot rest; do

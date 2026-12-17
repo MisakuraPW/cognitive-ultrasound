@@ -80,8 +80,10 @@ def fetch(path, identity):
     return archive_arrays(path)
 
 
-def read(out, data, n, info):
-    x = truth(data, "development", n)
+def read(out, data, n, info, *, full=False):
+    if full and not info.get("full_video"):
+        raise ValueError("full sequence not locked")
+    x = truth(data, "development", n, 2**31-1) if full else truth(data, "development", n)
     p = artifact(out, "cold", n)
     a = fetch(p, digest([info, n]))
     if (
