@@ -383,12 +383,12 @@ def make_teacher(data, jobs, checkpoint, output, config=None):
 def replay_engine(checkpoint, warm_steps):
     if warm_steps == 50:
         return Official(checkpoint)
-    if warm_steps != 4:
+    if warm_steps not in (4,16):
         raise ValueError("Unknown fixed-mask reconstruction step count")
     model = Official.__new__(Official)
     model.adapter = Adapter(
         dict(CONFIG, checkpoint=str(checkpoint)),
-        CoarseProfile("jax_coarse4", steps=4, dps=4).variant(),
+        CoarseProfile(f"jax_coarse{warm_steps}", steps=warm_steps, dps=warm_steps).variant(),
     )
     model.jax = model.adapter.jax
     return model

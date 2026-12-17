@@ -1,4 +1,16 @@
 import numpy as np
+from cognitive_ultrasound.fusion_bench import decide
+from cognitive_ultrasound.student_casl import CoarseProfile
+
+
+def test_screen():
+    rows=[dict(steps=s,arm=a,psnr=25+(a!="f0")*(1 if s!=4 else -1))
+          for s in [4,16,50] for a in ("f0","score")]
+    assert decide(rows)["choice"]==16
+    for k in (4,16):
+        v=CoarseProfile("coarse",steps=k,dps=k).variant()
+        assert v["initial_step"]==450 and v["guidance_steps"]==k
+
 from cognitive_ultrasound.fusion_eval import proxy,population,plan,quality
 
 
