@@ -45,6 +45,22 @@ class Adapter:
         self.state=replace(self.state,mask=self.state.mask.at[...,-1].set(m),selected_lines=m)
 
 
+def test_paired_reveal():
+    from cognitive_ultrasound.fusion_history import branch
+    e=Official.__new__(Official)
+    e.jax=jax
+    e.adapter=Adapter()
+    e.adapter.restore({"seed":32})
+    prior=e.adapter.state
+    x=np.ones((112,112,1),np.float32)
+    m=np.arange(112)%8==0
+    a=branch(e,x,m,prior,32)
+    branch(e,x,~m & (np.arange(112)%8==1),prior,32)
+    x[:,~m]+=5
+    assert np.array_equal(branch(e,x,m,prior,32),a)
+    assert int(prior.seed)==32 and int(e.adapter.state.seed)==33
+
+
 def test_remainder_and_individual_state():
     e=Official.__new__(Official)
     e.jax=jax
