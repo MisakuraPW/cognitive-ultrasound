@@ -14,6 +14,18 @@ def test_screen():
 from cognitive_ultrasound.fusion_eval import proxy,population,plan,quality
 
 
+def test_anonymous_rank():
+    import math
+    from cognitive_ultrasound.belief_fusion import ranks
+    ids=np.random.default_rng(1).random((40,112)).argsort(1)[:,:14]
+    m=np.zeros((len(ids),112),bool)
+    np.put_along_axis(m,ids,True,axis=1)
+    got=ranks(m)
+    assert got.nbytes==8*len(ids)
+    for i,row in enumerate(ids):
+        assert int(got[i])==sum(math.comb(j,k+1) for k,j in enumerate(sorted(row)))
+
+
 def test_pair_isolation_and_gradient():
     from test_hset import setup
     from cognitive_ultrasound.hset import Strategy
