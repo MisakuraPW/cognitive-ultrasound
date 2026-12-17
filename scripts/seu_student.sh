@@ -43,6 +43,13 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task =~ ^flow-student-belief-hset-(update|score|particles|structured|joint)$ ]]; then
+    arm=${BASH_REMATCH[1]}
+    test -s "$jobs/flow-student-belief-memory-1976135/complete.json"
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.hset_train "$out" "$data" "$arm"
+    exec "$jax_python" -u -m cognitive_ultrasound.hset_report "$out" "$data" "$arm" "$PWD/checkpoints/official"
+fi
+
 if [[ $task == flow-student-belief-response ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.belief_response "$out" "$data" "$PWD/checkpoints/official"
 fi
