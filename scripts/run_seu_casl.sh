@@ -377,7 +377,7 @@ case ${1:-help} in
         if [[ $task == belief-cache || $task == belief-evolution || $task == belief-motion || $task == belief-equation || $task == belief-external || $task == belief-fusion || $task == belief-pairs || $task == belief-archive ]]; then
             archive="$root/runtime/belief-${job_args[0]}.tar"
             parts=(src)
-            if [[ $task == belief-archive ]]; then parts+=(scripts/quickshow); fi
+            if [[ $task == belief-archive ]]; then parts+=(scripts/quickshow configs/student_1024_validation.json configs/student_1024.yaml configs/splits/split.yaml); fi
             git -C "$repo" archive "${job_args[0]}" "${parts[@]}" > "$archive.$$"
             mv -f "$archive.$$" "$archive"
             job_args+=("$(sha256sum "$archive" | cut -d ' ' -f1)")
