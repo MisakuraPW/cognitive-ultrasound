@@ -43,6 +43,13 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-belief-fusion-ref ]]; then
+    fusion=(-u -m cognitive_ultrasound.fusion_eval "$out" "$data" "$PWD/checkpoints/official")
+    "$jax_python" "${fusion[@]}" cold
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${fusion[@]}" actions
+    exec "$jax_python" "${fusion[@]}" back
+fi
+
 if [[ $task == flow-student-belief-hset-fixed ]]; then
     env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.hset_fixed "$out" "$data"
     exec "$jax_python" -u -m cognitive_ultrasound.hset_fixed "$out" "$data" "$PWD/checkpoints/official"

@@ -139,7 +139,7 @@ def train(out,root,c,v,data,record,model,head,p,device):
 
 
 @torch.no_grad()
-def rollout(model,head,x,init,n,p,forced=None):
+def rollout(model,head,x,init,n,p,forced=None,timings=None):
     key=generator(x.device,n,"online")
     z=from_cold(model,init,key)
     states=[]
@@ -164,6 +164,8 @@ def rollout(model,head,x,init,n,p,forced=None):
     z,m=torch.stack(states),torch.stack(acts)
     if not torch.isfinite(z).all() or not (m.sum(1)==14).all():
         raise ValueError("nonfinite state or wrong line count")
+    if timings is not None:
+        timings.extend(np.asarray(durations)*1000)
     a=np.array(durations[1:])*1e3
     stats=dict(action_ms=float(a.mean()),p95_ms=float(np.quantile(a,.95)),stream_s=wall)
     return z,m,stats
