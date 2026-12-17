@@ -72,6 +72,15 @@ if [[ $task == flow-student-belief-fusion-history ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.fusion_history "$out" "$data" "$PWD/checkpoints/official"
 fi
 
+if [[ $task == flow-student-belief-fusion-final ]]; then
+    for stage in pilot rest; do
+        final=(-u -m cognitive_ultrasound.fusion_final "$out" "$data" "$PWD/checkpoints/official")
+        env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${final[@]}" act "$stage"
+        "$jax_python" "${final[@]}" back "$stage"
+    done
+    exit 0
+fi
+
 if [[ $task == flow-student-belief-fusion-ref ]]; then
     fusion=(-u -m cognitive_ultrasound.fusion_eval "$out" "$data" "$PWD/checkpoints/official")
     "$jax_python" "${fusion[@]}" cold

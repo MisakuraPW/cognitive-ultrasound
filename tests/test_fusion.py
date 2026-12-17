@@ -25,6 +25,24 @@ def test_capturable():
         assert torch.equal(select(s,w)[0],capture_select(s,w))
 
 
+def test_final_lock_and_full_length(tmp_path):
+    import pytest
+    from cognitive_ultrasound.fusion_final import contract, check_choice, sparse, SHA, CHOICE
+    if CHOICE is None:
+        with pytest.raises(ValueError,match="disabled"):
+            contract(tmp_path,tmp_path)
+    with pytest.raises(ValueError):
+        check_choice("score","0"*64,"1"*64)
+    check_choice("score",SHA,"1"*64)
+    x=np.ones((91,112,112,1),np.float32)
+    m=np.zeros((91,112),bool)
+    m[:,::8]=True
+    assert sparse(x,m).shape==x.shape and sparse(x,m).sum()==91*14*112
+    m[-1,2]=True
+    with pytest.raises(ValueError):
+        sparse(x,m)
+
+
 def test_anonymous_rank():
     import math
     from cognitive_ultrasound.belief_fusion import ranks

@@ -36,6 +36,13 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        if [[ $task == flow-student-belief-fusion-final ]]; then
+            [[ ${3:-} == gpu-A6000 ]] || exit 2
+            git -C "$repo" show HEAD:src/cognitive_ultrasound/fusion_final.py | grep '^CHOICE=(' >/dev/null || {
+                echo 'No single test winner locked in the submitted revision' >&2
+                exit 2
+            }
+        fi
         if [[ $task == belief-fusion ]]; then
             dependency=(--dependency=afterok:1977700:1977746:1977747:1977748:1977750:1977752 --kill-on-invalid-dep=yes)
         fi
@@ -122,7 +129,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-(probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
+            if [[ $task =~ ^flow-student-belief-(probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-1024-a-large-1937651-1937654/selected.pt"
                 test -s "$root/jobs/acceleration/flow-student-1024-teacher-1937651/complete.json"
             elif [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
@@ -206,6 +213,7 @@ case ${1:-help} in
                 wall=12:00:00
                 cards=1
                 if [[ $task == flow-student-belief-fusion-* ]]; then wall=03:00:00; fi
+                if [[ $task == flow-student-belief-fusion-final ]]; then wall=12:00:00; fi
                 if [[ $task == flow-student-belief-fusion-expand ]]; then wall=01:30:00; fi
                 if [[ $task == flow-student-v2-diagnostic ]]; then wall=00:20:00; fi
                 if [[ $task == flow-student-full-* || $task == flow-student-1024-* || $task =~ ^flow-student-belief-(f1|f2|m7) ]]; then wall=36:00:00; fi
@@ -217,7 +225,7 @@ case ${1:-help} in
                            --cpus-per-task="$(( 3*cards ))" --gres=gpu:"$cards")
                 if [[ $task == flow-student-full-* && $task != flow-student-full-teacher* ]] ||
                    [[ $task == flow-student-1024-* && $task != flow-student-1024-teacher* ]] ||
-                   [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-ref|hset-(update|score|particles|structured|joint|fixed)) ]]; then
+                   [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-ref|hset-(update|score|particles|structured|joint|fixed)) ]]; then
                     resources+=(--requeue --open-mode=append)
                 fi
                 ;;
