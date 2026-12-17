@@ -36,6 +36,9 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        if [[ $task == belief-pairs ]]; then
+            dependency=(--dependency=afterok:1977746:1977747:1977748 --kill-on-invalid-dep=yes)
+        fi
         if [[ $task == flow-student-belief-fusion-stress ]]; then
             dependency=(--dependency=afterok:1977746:1977747:1977748:1978013 --kill-on-invalid-dep=yes)
         fi
@@ -178,7 +181,7 @@ case ${1:-help} in
         fi
         log_dir="$root/jobs/acceptance"
         case $task in
-            belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion)
+            belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs)
                 partition=${3:-6240-36C-192G}
                 log_dir="$root/jobs/acceleration"
                 [[ -z $(squeue -h -u "$(id -un)" -n casl-$task -o '%i') ]] || exit 2
@@ -371,7 +374,7 @@ case ${1:-help} in
                 job_args+=("$(git -C "$repo/$dependency" rev-parse --verify HEAD)")
             done
         fi
-        if [[ $task == belief-cache || $task == belief-evolution || $task == belief-motion || $task == belief-equation || $task == belief-external || $task == belief-fusion ]]; then
+        if [[ $task == belief-cache || $task == belief-evolution || $task == belief-motion || $task == belief-equation || $task == belief-external || $task == belief-fusion || $task == belief-pairs ]]; then
             archive="$root/runtime/belief-${job_args[0]}.tar"
             git -C "$repo" archive "${job_args[0]}" src > "$archive.$$"
             mv -f "$archive.$$" "$archive"

@@ -36,13 +36,23 @@ def verify(folder,count,order):
     return meta
 
 
-def reduce(out,data):
+def missing_pairs(pairs):
+    from itertools import combinations
+    counted={frozenset(row) for row in pairs}
+    return [(u,v) for u,v in combinations(
+        ("real1","dist1","continue1","score","empirical","template","f0"),2)
+        if frozenset((u,v)) not in counted]
+
+
+def reduce(out,data,missing=False):
     shared=out.parent/("flow-student-belief-fusion-ref-1977700")
     info=read_json(shared/"model_run.json")
     names=info["names"]
     origins={"ref":verify(shared,160,names)}
     jobs={}
     for arm,jid in RUNS.items():
+        if missing and arm.endswith("2"):
+            continue
         root=out.parent/f"flow-student-belief-fusion-{arm}-{jid}"
         spec=read_json(root/"model_run.json")
         if spec["shared"]!=digest(info) or spec["arm"]!=arm:
@@ -53,6 +63,10 @@ def reduce(out,data):
            ("real1","continue1"),("dist1","continue1"),("continue1","score"),
            ("real1","score"),("dist1","score"),("score","f0"),("real1","f0"),
            ("empirical","f0"),("template","f0"),("real2","score"),("dist2","score")]
+    if missing:
+        pairs=missing_pairs(pairs)
+        if len(pairs)!=10:
+            raise ValueError("primary coverage")
     rows=[]
     indexes=[]
     packed=[]
@@ -76,6 +90,8 @@ def reduce(out,data):
                 not np.array_equal(r["images"][0],a["prediction"])):
                 raise ValueError("noise or cold")
             errors[arm]=abs(x[1:]-r["images"][1:]).mean(axis=(1,3))
+            if missing:
+                continue
             packed.append(ranks(r["masks"]))
             indexes.append(dict(case=i,arm=arm,frames=len(x)))
         for u,v in pairs:
@@ -86,6 +102,12 @@ def reduce(out,data):
             rows.append(dict(case=i,arm=u,control=v,left=l,right=r,delta=l-r,overlap=28-union.sum(1).mean()))
         print("REDUCE",i+1,flush=True)
     table(out/"common.csv",rows)
+    if missing:
+        atomic_json(out/"sources.json",dict(shared=digest(info),origins=origins,order=digest(names),pairs=pairs))
+        report_bundle(out,["sources.json","common.csv"])
+        atomic_json(out/"complete.json",read_json(out/"analysis_receipt.json"))
+        print("ADDITIONAL_PAIRS_OK",len(rows))
+        return
     table(out/"index.csv",indexes)
     np.concatenate(packed).astype("<u8").tofile(out/"actions.bin")
     atomic_json(out/"sources.json",dict(jobs=RUNS,arms=origins,order=digest(names),

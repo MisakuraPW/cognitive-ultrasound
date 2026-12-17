@@ -36,7 +36,7 @@ check_layout() {
 }
 
 case $task in
-    belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion)
+    belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs)
         archive="$root/runtime/belief-$3.tar"
         [[ $(sha256sum "$archive" | cut -d ' ' -f1) == "$4" ]] || exit 2
         out="$root/jobs/acceleration/$task-$3"
