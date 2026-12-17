@@ -117,7 +117,7 @@ if [[ $task == flow-student-* ]]; then
     printf '%s\n' "$revision" > "$out/revision.txt"
     if [[ $task == flow-student-full-* && $task != flow-student-full-teacher ]] ||
        [[ $task == flow-student-1024-* && $task != flow-student-1024-teacher ]] ||
-       [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
+       [[ $task =~ ^flow-student-belief-(f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-margin|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
         exec bash scripts/seu_student_segment.sh "$out" bash scripts/seu_student.sh \
             "$task" "$root" "$data" "$jax_python" "$torch_python" "$out"
     fi
