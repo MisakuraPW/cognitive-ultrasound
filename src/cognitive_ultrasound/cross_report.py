@@ -74,7 +74,7 @@ def details(out, info, data, n):
     for k in BACK:
         if k != "official" and not np.array_equal(fm[k], arms[k]["masks"]):
             raise ValueError(k)
-    series = metric_series(x, arms)
+    series = {"casl/" + key: rows for key, rows in metric_series(x, arms).items()}
     stats = {}
     timing = dict(
         case=n,

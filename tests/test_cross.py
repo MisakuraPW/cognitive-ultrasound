@@ -80,3 +80,26 @@ def test_back():
     assert d["all/effect/interaction"]["crps"]["mean"] == 0
     assert d["all/backend/II-official"]["psnr"]["n"] == 1
     assert gaps(np.tile(m, (20, 1)))["longest"] == 20
+
+
+def test_report_keeps_student_and_backend_distinct(tmp_path, monkeypatch):
+    from cognitive_ultrasound import cross_report as report
+
+    m = np.tile(np.arange(112) % 8 == 0, (6, 1))
+    x = np.full((6, 112, 112, 1), 0.1, "f")
+    fm = {"global_error": 0}
+    for k in ARMS:
+        fm[k] = m
+        fm[k + "_proposal"] = m[1:]
+        fm[k + "_metrics"] = np.zeros((5, 6))
+        fm[k + "_seconds"] = 0.0
+        fm[k + "_control"] = np.zeros(3)
+    data = dict(masks=m, keys=np.arange(5), images=x * 0.8, step_s=np.ones(5))
+    monkeypatch.setattr(
+        report, "fetch", lambda p, key: fm if p.parent.name == "fm" else data
+    )
+    monkeypatch.setattr(report, "read", lambda *args: (x, {"seconds": 0}, "test"))
+    monkeypatch.setattr(report, "sha256", lambda p: "sha")
+    monkeypatch.setattr(report, "read_json", lambda p: {"seconds": 0.01})
+    (rows, frames), _ = report.details(tmp_path, {}, None, "example.hdf5")
+    assert {"casl/PP", "fm/PP", "backend/PP-II"} <= {r["group"] for r in rows}
