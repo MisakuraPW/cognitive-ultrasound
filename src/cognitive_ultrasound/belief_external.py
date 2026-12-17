@@ -112,6 +112,16 @@ def summarize(rows,w):
     return s
 
 
+def calibration(pair,x,mask):
+    u=~mask[33:]
+    a,b=pair[33:].astype(float).transpose(1,0,2,3)
+    err=x[33:]-(a+b)/2
+    diff=(a-b)/2
+    return dict(free_pixels=int(u.sum()*112),
+                sum_squared_error=float(np.square(err).sum(1)[u].sum()),
+                sum_squared_spread=float(np.square(diff).sum(1)[u].sum()))
+
+
 def main(out,data):
     prev=out.parent/'delay-recon-1885012'
     path=prev/'manifest.json'
@@ -149,9 +159,10 @@ def main(out,data):
                 if (a['posterior'].shape!=(len(x),2,112,112,3) or
                     not np.array_equal(mask[1:],a['selected_next'][:-1])):
                     raise ValueError('time alignment')
-                m=a['posterior'][...,-1].mean(1)
+                pair=a['posterior'][...,-1]
+                m=pair.mean(1)
                 y=a['observation'][...,0]
-            atomic_json(case,dict(case=i,**analyze(mask,y,m,x,w)))
+            atomic_json(case,dict(case=i,**analyze(mask,y,m,x,w),**calibration(pair,x,mask)))
         rows.append(read_json(case))
         if i<3 or i%10==0:
             print('EXTERNAL',i,flush=True)

@@ -30,3 +30,14 @@ def test_prefix():
 def test_rerank():
     x=np.arange(100)
     assert rank_ci(x,-x)['rho']<-.9999
+
+
+def test_calibration():
+    from cognitive_ultrasound.belief_external import calibration
+    x=np.ones((38,112,112))
+    mask=np.tile(np.arange(112)<14,(38,1))
+    x[:33]+=10
+    x[:,:,0]+=100
+    u=calibration(np.stack([x*0+2,x*0-2],1),x,mask)
+    assert u['sum_squared_error']==u['free_pixels']==5*98*112
+    assert u['sum_squared_spread']==4*u['free_pixels']
