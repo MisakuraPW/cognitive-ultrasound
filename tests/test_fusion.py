@@ -88,6 +88,20 @@ def test_external_masks(tmp_path):
     assert len(paired(rows))==20
 
 
+def test_subsample_keeps_original_ids(tmp_path):
+    from cognitive_ultrasound.fusion_quick import subset,atomic_json
+    import pytest
+    f=tmp_path/"ids.json"
+    atomic_json(f,[63,0,21])
+    assert subset(64,f)==[63,0,21] and subset(64)==list(range(64))
+    with pytest.raises(ValueError):
+        subset(64,f,True)
+    for x in ([],[3],[0,0],[-1,0],[0,64],[True,3],[2.5,0],["1",3],{"ids":[1,2]}):
+        atomic_json(f,x)
+        with pytest.raises(ValueError):
+            subset(64,f)
+
+
 def test_anonymous_rank():
     import math
     from cognitive_ultrasound.belief_fusion import ranks

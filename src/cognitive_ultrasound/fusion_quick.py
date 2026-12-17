@@ -44,7 +44,20 @@ def paired(rows):
     return out
 
 
-def run(out,data,checkpoint,count,steps,candidates,stress):
+def subset(count,indices_file=None,stress=False):
+    if indices_file is None:
+        return list(range(count))
+    if stress:
+        raise ValueError("stress population is frozen")
+    indices=read_json(indices_file)
+    if (not isinstance(indices,list) or len(indices)<2
+        or any(type(i) is not int or not 0<=i<count for i in indices)
+        or len(set(indices))!=len(indices)):
+        raise ValueError("expected unique zero-based case indices in range")
+    return indices
+
+
+def run(out,data,checkpoint,count,steps,candidates,stress,indices_file=None):
     root,info=shared_info(out,data)
     if not 1<=count<=160 or not steps or not set(steps)<={16,50} or len(set(steps))!=len(steps):
         raise ValueError("unlocked comparison")
@@ -67,13 +80,18 @@ def run(out,data,checkpoint,count,steps,candidates,stress):
     contract=dict(cohort=digest(info),revision=(out/"revision.txt").read_text().strip(),arms=arms,
                   count=count,steps=steps,order=digest(info["names"][:count]),warm_start=450,
                   native={k:v[1] for k,v in native.items()},external={k:str(v) for k,v in external.items()})
+    indices=subset(count,indices_file,stress)
+    if indices_file is not None:
+        contract.update(indices=indices,indices_sha=sha256(indices_file),
+                        chosen_order=digest([info["names"][i] for i in indices]))
     bind(out,contract)
     rows=[]
     origin={}
     start=time.perf_counter()
     engines={}
     loads={}
-    for i,n in enumerate(info["names"][:count]):
+    for i in indices:
+        n=info["names"][i]
         x,a,src=read(root,data,n,info)
         f0=reference_result(root,n,src,"f0")
         for arm in arms:
@@ -131,7 +149,7 @@ def run(out,data,checkpoint,count,steps,candidates,stress):
                 rows.append(dict(case=i,arm=arm,steps=k,frames=len(x),kind=kind,mask_hash=sha_mask(m)[:16],
                     psnr=q[:,0].mean(),ssim=q[:,1].mean(),mae=q[:,2].mean(),unobserved_mae=q[:,3].mean(),
                     first_warm_s=dt[0],steady_ms=1000*dt[1:].mean(),sync_s=dt.sum(),wall_s=wall,cold_s=float(a["seconds"])))
-        print("QUICK_EVAL",i+1,flush=True)
+        print("QUICK_EVAL",i,flush=True)
     table(out/"cases.csv",rows)
     table(out/"pairs.csv",paired(rows))
     atomic_json(out/"runtime.json",dict(loads=loads,wall=time.perf_counter()-start,identities=origin))
@@ -147,6 +165,7 @@ if __name__=="__main__":
     parser.add_argument("--count",type=int,default=64)
     parser.add_argument("--steps",type=int,nargs="+",default=[16])
     parser.add_argument("--candidate",action="append",default=[])
+    parser.add_argument("--indices-file",type=Path)
     parser.add_argument("--stress",action="store_true")
     args=parser.parse_args()
-    run(args.out,args.data,args.checkpoint,args.count,args.steps,args.candidate,args.stress)
+    run(args.out,args.data,args.checkpoint,args.count,args.steps,args.candidate,args.stress,args.indices_file)

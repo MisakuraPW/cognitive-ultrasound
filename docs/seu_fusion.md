@@ -16,6 +16,8 @@ Use the official JAX environment and an allocated node. Pass a fresh output dire
 python -m cognitive_ultrasound.fusion_quick "$out" "$data" "$PWD/checkpoints/official" --count 64 --steps 16 --candidate "method=$method_dir"
 ```
 
+The optional --indices-file ids.json accepts an ordered JSON array of at least two distinct integer indices in [0,count). Frozen stress does not allow this option. Both the original case IDs and order are preserved. For an audit use --count 64 --indices-file ids.json --steps 50 and a new output. The selected indices and hashes enter the receipt.
+
 Pass --steps 16 50 for both. The stress task tests the three predeclared learned policies and reads existing 50-step archives without regenerating them. Original fixed trajectories for common F0 and score at 16 are verified and reused from 1978013. Wall times for fresh runs and historical timing are distinct. No checkpoint selection from these diagnostics.
 
 ## Execution and reuse
