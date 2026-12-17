@@ -47,6 +47,12 @@ if [[ $task =~ ^flow-student-belief-fusion-(pilot|expand)$ ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.fusion_bench "$out" "$data" "$PWD/checkpoints/official" "${BASH_REMATCH[1]}"
 fi
 
+if [[ $task =~ ^flow-student-belief-fusion-(continue1|real[12]|dist[12])$ ]]; then
+    arm=${BASH_REMATCH[1]}
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.fusion_train "$out" "$data" "$arm"
+    exec "$jax_python" -u -m cognitive_ultrasound.fusion_eval "$out" "$data" "$PWD/checkpoints/official" "$arm"
+fi
+
 if [[ $task == flow-student-belief-fusion-ref ]]; then
     fusion=(-u -m cognitive_ultrasound.fusion_eval "$out" "$data" "$PWD/checkpoints/official")
     "$jax_python" "${fusion[@]}" cold

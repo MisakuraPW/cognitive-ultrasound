@@ -14,6 +14,37 @@ def test_screen():
 from cognitive_ultrasound.fusion_eval import proxy,population,plan,quality
 
 
+def test_pair_isolation_and_gradient():
+    from test_hset import setup
+    from cognitive_ultrasound.hset import Strategy
+    from cognitive_ultrasound.fusion_train import Fusion,inputs,train_step
+    import torch
+    z,items,model,p=setup()
+    old=Strategy("score")
+    base=old.plan(model,z)
+    zz=z.clone()
+    zz[:,:,:,::2]=z[:,[1,0,3,2],:,::2]
+    for emp in (False,True):
+        torch.manual_seed(101)
+        h=Fusion(old.state_dict(),p,emp)
+        m,plan=h.plan(model,z)
+        assert torch.equal(m,base[0])
+        for a,b in zip(plan,base[1]):
+            assert torch.equal(a,b)
+        q=inputs(z,p.float(),emp)
+        for a,b in zip(q,inputs(z[:,[3,2,1,0]],p.float(),emp)):
+            torch.testing.assert_close(a,b,atol=1e-5,rtol=1e-5)
+        y=inputs(zz,p.float(),emp)
+        assert torch.allclose(q[1],y[1],atol=1e-5) != emp
+        items[-1][1]=7
+        v=train_step(model,h,items,p,3107,0,1)
+        assert v.isfinite() and all(a.grad is None for a in model.parameters())
+        assert all(a.weight.grad.abs().sum()>0 for a in (h.line[-1],h.pair[-1]))
+        items[0][1,7:]+=100
+        h.zero_grad()
+        assert v==train_step(model,h,items,p,3107,0,1)
+
+
 def test_held_and_proxy():
     _,full,_=plan()
     dev,held=population(full)

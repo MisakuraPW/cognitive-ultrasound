@@ -198,5 +198,14 @@ if __name__=="__main__":
     elif step=="back":
         _,info=setup(out,data)
         evaluate(out,data,checkpoint,out,info,REF,{},160)
+    elif step in ("real1","real2","dist1","dist2","continue1"):
+        from .fusion_bench import shared_info
+        shared,info=shared_info(out,data)
+        rec=chosen(out)
+        run=read_json(out/"model_run.json")
+        if run["arm"]!=step or run["shared"]!=digest(info):
+            raise ValueError("selection source")
+        evaluate(out,data,checkpoint,shared,info,[step],rec,run["limit"],
+                 ("selected.json","curve.csv","model_run.json"))
     else:
         raise ValueError(step)
