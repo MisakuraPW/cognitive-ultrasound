@@ -39,8 +39,8 @@ def replay(engine, x, a, mask=None):
     )
 
 
-def main(out, data, checkpoint, phase, stage):
-    _, info = setup(out, data)
+def main(out, data, checkpoint, phase, stage, *, contract=setup, routes=BACK):
+    _, info = contract(out, data)
     if {
         p.relative_to(checkpoint).as_posix(): sha256(p)
         for p in checkpoint.rglob("*")
@@ -66,7 +66,7 @@ def main(out, data, checkpoint, phase, stage):
         if fm is None:
             raise ValueError(n)
         keys = None
-        for arm in BACK:
+        for arm in routes:
             p = artifact(out, arm, n)
             key = digest([source, sha256(path), arm])
             r = fetch(p, key)

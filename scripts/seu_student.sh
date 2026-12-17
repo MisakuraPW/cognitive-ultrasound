@@ -43,6 +43,15 @@ casl=("$jax_python" -u -m cognitive_ultrasound.student_casl)
 student=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_train)
 report=(env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.student_report)
 
+if [[ $task == flow-student-belief-memory ]]; then
+    for phase in pilot rest; do
+        "$jax_python" -u -m cognitive_ultrasound.memory_report "$out" "$data" "$phase" cold "$PWD/checkpoints/official"
+        env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.memory_fm "$out" "$data" "$phase"
+        "$jax_python" -u -m cognitive_ultrasound.memory_report "$out" "$data" "$phase" back "$PWD/checkpoints/official"
+    done
+    exit 0
+fi
+
 if [[ $task == flow-student-belief-cross ]]; then
     for phase in pilot rest; do
         "$jax_python" -u -m cognitive_ultrasound.cross_casl "$out" "$data" "$PWD/checkpoints/official" "$phase" cold
