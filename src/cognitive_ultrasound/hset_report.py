@@ -18,7 +18,7 @@ NAMES = ("update","score","particles","structured","joint")
 
 
 def contract(out,data,arm):
-    if arm not in NAMES:
+    if arm not in (*NAMES,'fixed'):
         raise ValueError(arm)
     teacher,base,c,v = locked(out,data)
     old = out.parent/PREVIOUS
@@ -41,6 +41,8 @@ def contract(out,data,arm):
                 train=digest(tr),dev=digest(dev),held=digest(held),train_cap=TRAIN,dev_cap=DEV,cap=64,
                 B=INFO,archive=ARCHIVE,kernel=w.tolist(),teacher=TEACHER,f0=WEIGHT,seed=4071,
                 select="mean dev analytical recursive MSE",particles=4,nfe=2,lines=14)
+    if arm=="fixed":
+        record.update(epochs=0,batch=0,train_cap=0,dev_cap=0,select="none",coefficients=[0.,1.,.5])
     bind(out,record)
     return teacher,base,c,v,info,record
 
