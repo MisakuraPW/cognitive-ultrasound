@@ -89,7 +89,7 @@ def measure_reads(windows, x, masks):
     return np.stack([out[r] for r in READS])
 
 
-def run_case(model, x, cold):
+def run_case(model, x, cold, *, extra_reads=False):
     # The old cold action is common. All subsequent observations are endogenous.
     model.adapter.restore(cold)
     pick = cold["next_mask"]
@@ -121,7 +121,12 @@ def run_case(model, x, cold):
     q = measure_reads(np.stack(windows), x, m)
     if not np.isfinite(q).all():
         raise ValueError("Nonfinite quality")
-    return dict(q=q, masks=m, keys=np.stack(seeds), timing=np.array(timing),
+    more = {}
+    if extra_reads:
+        obs = np.where(m[:, None, :, None], x, np.float32(0))
+        later = slots(np.stack(windows), obs)[2]
+        more['late2'] = metrics(later[1:], x[1:-2], m[1:-2]).mean(0)
+    return dict(q=q, masks=m, keys=np.stack(seeds), timing=np.array(timing), **more,
                 loop_s=loop_s, scoring_s=clock()-score_start)
 
 
