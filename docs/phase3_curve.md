@@ -1,0 +1,10 @@
+# Autonomous CASL cost and quality on validation videos
+
+Run one immutable revision with `bash scripts/phase3_seu.sh submit curve gpu-L20 "$(git rev-parse HEAD)"` on the school cluster. The script rejects duplicate active or complete sweeps. For recovery append an incomplete job number with a matching revision.
+
+The first 96 fixed validation cases from 1977700 have 6,031 warm frames (up to 64 frames per case including cold). Each arm starts from the identical archived 500-step cold state and its first action. The agents subsequently acquire their own 14 columns, run frozen FP32 CASL with two particles, and select the next action. The reference uses the upstream 50-step solver. Other counts solve over the same warm noise interval with the repository's adjustable implementation. Guidance uses equally spaced iterations including both endpoints. No student model runs in this experiment.
+
+- Main comparison uses immediate reconstruction from the last slot of particle 0. Use case means and paired differences. The 4/8/12/16/25/50/100-step sweep guides every step. Four additional configurations (8/4,16/4,16/8,50/10) vary DPS count separately.
+- Warm times to action and to projected output are nested, so do not add them. Both start just before converting the sparse input to a device array. Exclude the first warm step in each video from steady latency. Timing excludes offline checks, quality metrics, and later-slot readouts. Archived cold times are historical, not newly measured. The p50/p95 columns average within-video quantiles.
+- Late readouts use the same 5,839 targets as the trimmed immediate comparison. Middle waits one frame, blend waits one frame and weights the middle 75%, and triple averages three views after two frames. The delayed outputs never affect acquisition. All use the same target observation projection.
+- Check `complete.json` against `analysis.tar.gz`, then inspect `protocol.json`, `device.json`, `run.json`, `cases.csv` and `summary.csv`. Evaluate quality on validation only. Do not label the measurements as test performance or as isolated reconstruction costs for a separate one-particle backend.

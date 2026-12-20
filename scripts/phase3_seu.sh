@@ -11,7 +11,7 @@ if [[ $1 == submit ]]; then
     queue=$3
     rev=$4
     prior=${5:-}
-    [[ $stage =~ ^(readout|innovation|blocks|seams)$ && $queue =~ ^gpu-(L20|A6000)$ ]]
+    [[ $stage =~ ^(readout|innovation|blocks|seams|curve)$ && $queue =~ ^gpu-(L20|A6000)$ ]]
     [[ $rev =~ ^[0-9a-f]{40}$ && $(git rev-parse "$rev") == "$rev" ]]
     [[ -z $prior || $prior =~ ^[0-9]+$ ]]
     name=casl-phase3-$stage
@@ -55,6 +55,7 @@ if [[ $1 == submit ]]; then
     fi
     wall=01:30:00
     if [[ $stage == seams ]]; then wall=00:30:00; fi
+    if [[ $stage == curve ]]; then wall=03:00:00; fi
     /usr/bin/sbatch_wrapper "${dep[@]}" --job-name="$name" --partition="$queue" --nodes=1 --ntasks-per-node=1 \
         --cpus-per-task=3 --gres=gpu:1 --time="$wall" --output="$jobs/%x-%j.log" \
         "$src/scripts/phase3_seu.sh" run "$stage" "$src" "$cudnn" "$gitbin" "$prior"
