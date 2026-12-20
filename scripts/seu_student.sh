@@ -72,6 +72,12 @@ if [[ $task == flow-student-belief-fusion-history ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.fusion_history "$out" "$data" "$PWD/checkpoints/official"
 fi
 
+if [[ $task =~ ^flow-student-belief-adapt-(f0|f2)$ ]]; then
+    pair=(-u -m cognitive_ultrasound.selector_pair "$out" "$data" "$PWD/checkpoints/official" "${BASH_REMATCH[1]}")
+    env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${pair[@]}" fm
+    exec "$jax_python" "${pair[@]}" back
+fi
+
 if [[ $task == flow-student-belief-recon-check ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.recon_single "$out" "$data" "$PWD/checkpoints/official"
 fi
