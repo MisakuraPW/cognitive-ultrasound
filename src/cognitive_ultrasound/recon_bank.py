@@ -18,6 +18,11 @@ def split(c,v,info):
     return groups
 
 
+def starts(source,root,c,v,data,n,part):
+    if part not in ("dev","train"):raise ValueError(part)
+    return source(root,v if part=="dev" else c,data,n,part=="dev")
+
+
 def windows(y,m):
     if m.dtype!=bool or y.shape!=(len(m),112,112) or not (m.sum(1)==14).all():
         raise ValueError("14 columns")
@@ -135,7 +140,7 @@ def run(out,data):
                         init=[q[None] for q in (cold["resume_posterior_samples"][...,-1],
                               cold["mask"],cold["measurement"][...,0])]
                     else:
-                        x,*init=source(root,c,data,n,part=="dev")
+                        x,*init=starts(source,root,c,v,data,n,part)
                         x=x[:CAP[part]]
                     vals=acquire(net,head,torch.as_tensor(x,device=device),
                         [torch.as_tensor(q,device=device) for q in init],n,part=="eval")

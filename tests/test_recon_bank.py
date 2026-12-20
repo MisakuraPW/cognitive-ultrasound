@@ -27,3 +27,12 @@ def test_stream_last_zero_and_no_leak():
     np.testing.assert_array_equal(a["mask"],b["mask"])
     np.testing.assert_array_equal(a["z"][:-1],b["z"][:-1])
     assert not np.array_equal(a["z"][-1],b["z"][-1])
+
+
+def test_separate_manifest():
+    from cognitive_ultrasound.recon_bank import starts
+    def stub(root,record,data,n,dev):
+        return record["files"][n],dev
+    args=(stub,None,{"files":{"a":1}},{"files":{"b":2}},None)
+    assert starts(*args,"b","dev")== (2,True)
+    assert starts(*args,"a","train")== (1,False)
