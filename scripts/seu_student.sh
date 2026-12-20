@@ -72,6 +72,10 @@ if [[ $task == flow-student-belief-fusion-history ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.fusion_history "$out" "$data" "$PWD/checkpoints/official"
 fi
 
+if [[ $task == flow-student-belief-rb-cache ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.recon_bank "$out" "$data"
+fi
+
 if [[ $task == flow-student-belief-decision ]]; then
     decision_probe=(-u -m cognitive_ultrasound.decision_probe "$out" "$data" "$PWD/checkpoints/official")
     env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${decision_probe[@]}" fm

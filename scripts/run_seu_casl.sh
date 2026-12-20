@@ -135,7 +135,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-(decision|local-correct|adapt-(f0|f2)|recon-(check|audit)|probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-margin|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
+            if [[ $task =~ ^flow-student-belief-(rb-cache|decision|local-correct|adapt-(f0|f2)|recon-(check|audit)|probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-margin|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-1024-a-large-1937651-1937654/selected.pt"
                 test -s "$root/jobs/acceleration/flow-student-1024-teacher-1937651/complete.json"
             elif [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
