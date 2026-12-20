@@ -37,10 +37,18 @@ def manifest(jobs,data,ckpt):
     return t,names,lengths
 
 
-def enrich(i,k,g,result,cold,n,cold_q):
+DEVICES={"A6000":"NVIDIA RTX A6000","L20":"NVIDIA L20"}
+
+
+def check_device(device, card):
+    if card not in DEVICES or device["gpu"]!=DEVICES[card] or device["precision"]!="highest":
+        raise ValueError(f"expected {card} FP32, got {device}")
+
+
+def enrich(i,k,g,result,cold,n,cold_q,card="L20"):
     row=c.row_for(i,k,g,result,cold,n)
     row["frames"]=n
-    row["cold_l20_s"]=row.pop("cold_archive_s")
+    row[f"cold_{card.lower()}_s"]=row.pop("cold_archive_s")
     row["warm_total_s"]=result["timing"][:,1].sum()
     row["lag2_psnr"]=result["late2"][0]
     for j,key in enumerate(c.KEYS):
@@ -51,17 +59,18 @@ def enrich(i,k,g,result,cold,n,cold_q):
     return row
 
 
-def main(out,data,ckpt,b):
+def main(out,data,ckpt,b,card="L20"):
     start=clock()
     t,names,lengths=manifest(out.parent,data,ckpt)
     ids=split(lengths)[b]
     protocol=dict(revision=(out/"revision.txt").read_text().strip(),source=MANIFEST,
         names=digest(names),lengths=lengths,split="test",cap=None,seed=t["seed"],
         casl=c.CASL_COMMIT,zea=c.ZEA_COMMIT,weights=digest(t["official"]),window=3,
-        cold="500 fresh L20 per video",particles=2,precision="FP32",budget=14,read_particle=0,
+        cold=f"500 fresh {card} per video",particles=2,precision="FP32",budget=14,read_particle=0,
         schedule=[dict(steps=k,dps=g,indices=c.guidance_indices(k,g).tolist()) for k,g in c.ARMS],
         lag1_blend=[.25,.75],lag2_triple="uniform",parts=PARTS,assignment=split(lengths),
         warm_noise_index=449,steady="drop first warm per video",acquisition="autonomous")
+    if card=="A6000":protocol["device"]=DEVICES[card]
     path=out/"protocol.json"
     if path.exists() and read_json(path)!=protocol:raise ValueError("protocol mismatch")
     atomic_json(path,protocol)
@@ -73,7 +82,8 @@ def main(out,data,ckpt,b):
             e=engines[k,g]=c.CurveEngine(ckpt,k,g)
             device=e.jax.devices()[0]
             actual=dict(gpu=device.device_kind,jax=e.jax.__version__,precision=str(e.jax.config.jax_default_matmul_precision))
-            if device.platform!="gpu" or "L20" not in actual["gpu"] or actual["precision"]!="highest":
+            check_device(actual,card)
+            if device.platform!="gpu" or (card=="A6000" and len(e.jax.devices())!=1):
                 raise ValueError(actual)
             path=out/"device.json"
             if path.exists() and read_json(path)!=actual:raise ValueError("device mismatch")
@@ -111,7 +121,7 @@ def main(out,data,ckpt,b):
                 c.commit_array(dest,r,source=ident)
             if keys is not None:np.testing.assert_array_equal(keys,r["keys"])
             keys=r["keys"]
-            row=enrich(i,k,g,r,cold,len(x),cold_q)
+            row=enrich(i,k,g,r,cold,len(x),cold_q,card)
             row.update(shard=b,first_case=int(j==0))
             rows[i,k,g]=row
             if j==0:print("CHECK",k,g,row["ms"],row["all_psnr"],flush=True)
@@ -126,4 +136,4 @@ def main(out,data,ckpt,b):
 
 
 if __name__=="__main__":
-    main(*map(Path,sys.argv[1:4]),int(sys.argv[4]))
+    main(*map(Path,sys.argv[1:4]),int(sys.argv[4]),*sys.argv[5:])

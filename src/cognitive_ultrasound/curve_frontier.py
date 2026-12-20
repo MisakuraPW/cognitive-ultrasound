@@ -43,7 +43,7 @@ def summarize(rows):
     return records
 
 
-def figure(dest,records):
+def figure(dest,records,device="NVIDIA L20"):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -71,7 +71,8 @@ def figure(dest,records):
             base=r["steps"]==r["dps"]==50
             color="#b54b23" if base else ("#057874" if r["frontier"] else "#68788c")
             x,y=r["ms"],r["value"]
-            ax.errorbar(x,y,xerr=[[x-r["ms_lo"]],[r["ms_hi"]-x]],yerr=[[y-r["lo"]],[r["hi"]-y]],
+            ax.errorbar(x,y,xerr=np.maximum(0,[[x-r["ms_lo"]],[r["ms_hi"]-x]]),
+                        yerr=np.maximum(0,[[y-r["lo"]],[r["hi"]-y]]),
                         fmt="D" if base else "o",color=color,ms=5 if base else 4,capsize=2,lw=.85,zorder=4)
         ax.margins(x=.14,y=.15)
         if metric==METRICS[2]:ax.invert_yaxis()
@@ -98,7 +99,7 @@ def figure(dest,records):
             ax.annotate(tag,(x,y),xytext=(dx*72/fig.dpi,dy*72/fig.dpi),textcoords="offset points",
                         fontsize=7.5,color="#a33b16" if tag=="50/50" else "#203448",ha="center",va="center",
                         arrowprops=dict(arrowstyle="-",color="#9aa7b5",lw=.6,shrinkB=5))
-    fig.suptitle("Autonomous CASL    /    500 full videos    /    NVIDIA L20",y=.96,weight="bold",fontsize=13)
+    fig.suptitle("Autonomous CASL    /    500 full videos    /    "+device,y=.96,weight="bold",fontsize=13)
     fig.legend(handles=[Line2D([],[],color="#057874",marker="o",label="Non-dominated"),
                         Line2D([],[],color="#68788c",marker="o",ls="",label="Dominated"),
                         Line2D([],[],color="#b54b23",marker="D",ls="",label="Official 50/50")],

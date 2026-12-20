@@ -6,7 +6,11 @@ if [[ $1 == submit ]]; then
     rev=$2; shift 2
     [[ $(git rev-parse HEAD) == "$rev" ]]
     title=testcurve-merge
-    if [[ $# == 1 ]]; then title=testcurve-pareto; else [[ $# == 6 ]]; fi
+    if [[ $1 == --a6000 ]]; then
+        title=testcurve-a6000-merge
+        shift
+        [[ $# == 6 ]]
+    elif [[ $# == 1 ]]; then title=testcurve-pareto; else [[ $# == 6 ]]; fi
     exec 9>"$root/runtime/$title.lock"
     flock -n 9
     [[ -z $(squeue -h -u "$(id -un)" -n casl-$title -o %i) ]]
@@ -16,7 +20,10 @@ if [[ $1 == submit ]]; then
     for id in "$@"; do
         [[ $id =~ ^[0-9]+$ ]]
         job=$(sacct -X -nP -u "$(id -un)" -j "$id" -o JobID,JobName%62,State)
-        if [[ $title == testcurve-pareto ]]; then
+        if [[ $title == testcurve-a6000-merge ]]; then
+            [[ $job == "$id|casl-phase3-testcurve-a6000-$i|"* ]]
+            [[ $(sacct -X -nP -j "$id" -o Partition) == gpu-A6000 ]]
+        elif [[ $title == testcurve-pareto ]]; then
             [[ $job == "$id|casl-testcurve-merge|"* ]]
         else
             [[ $job == "$id|casl-phase3-testcurve$i|"* ]]
@@ -47,6 +54,9 @@ out=$jobs/${SLURM_JOB_NAME#casl-}-$SLURM_JOB_ID
 mkdir -p "$out"
 cp revision.txt "$out/"
 export PYTHONNOUSERSITE=1 PYTHONPATH="$PWD/src" OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MPLCONFIGDIR="$out/.mpl"
+if [[ $SLURM_JOB_NAME == casl-testcurve-a6000-merge ]]; then
+    exec "$root/envs/casl/bin/python" -u -m cognitive_ultrasound.curve_join "$out" --a6000 "$@"
+fi
 if [[ $# == 1 ]]; then
     exec "$root/envs/casl/bin/python" -u -m cognitive_ultrasound.curve_frontier "$out" "$jobs/testcurve-merge-$1"
 fi

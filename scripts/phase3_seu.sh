@@ -11,7 +11,7 @@ if [[ $1 == submit ]]; then
     queue=$3
     rev=$4
     prior=${5:-}
-    [[ $stage =~ ^(readout|innovation|blocks|seams|curve|testcurve[0-5])$ && $queue =~ ^gpu-(L20|A6000)$ ]]
+    [[ $stage =~ ^(readout|innovation|blocks|seams|curve|testcurve[0-5]|testcurve-a6000-[0-5])$ && $queue =~ ^gpu-(L20|A6000)$ ]]
     [[ $rev =~ ^[0-9a-f]{40}$ && $(git rev-parse "$rev") == "$rev" ]]
     [[ -z $prior || $prior =~ ^[0-9]+$ ]]
     name=casl-phase3-$stage
@@ -37,7 +37,9 @@ if [[ $1 == submit ]]; then
     fi
     [[ $(cat "$src/revision.txt") == "$rev" ]]
     test -s "$src/checkpoints/official/config.json"
-    test -s "$src/src/cognitive_ultrasound/phase3_${stage%[0-5]}.py"
+    module_name=${stage%[0-5]}
+    if [[ $stage == testcurve-a6000-? ]]; then module_name=testcurve; fi
+    test -s "$src/src/cognitive_ultrasound/phase3_$module_name.py"
     test -s "$jobs/flow-student-belief-fusion-ref-1977700/complete.json"
     cudnn=$("$py" "$src/scripts/seu_casl_cudnn.py" "$root")
     gitbin=$(type -P git)
@@ -55,6 +57,7 @@ if [[ $1 == submit ]]; then
     fi
     wall=01:30:00
     if [[ $stage == seams ]]; then wall=00:30:00; fi
+    if [[ $stage == testcurve-a6000-? ]]; then [[ $queue == gpu-A6000 ]]; wall=10:00:00; fi
     if [[ $stage == testcurve? ]]; then [[ $queue == gpu-L20 ]]; wall=07:00:00; fi
     if [[ $stage == curve ]]; then wall=03:00:00; fi
     /usr/bin/sbatch_wrapper "${dep[@]}" --job-name="$name" --partition="$queue" --nodes=1 --ntasks-per-node=1 \
@@ -85,6 +88,10 @@ nvidia-smi --query-gpu=name,driver_version --format=csv
 git --version
 if [[ $stage == innovation ]]; then
     env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$root/envs/fast-belief/bin/python" -u -m cognitive_ultrasound.phase3_features "$out" "$data"
+fi
+if [[ $stage == testcurve-a6000-? ]]; then
+    [[ $SLURM_JOB_PARTITION == gpu-A6000 ]]
+    exec "$py" -u -m cognitive_ultrasound.phase3_testcurve "$out" "$data" "$PWD/checkpoints/official" "${stage: -1}" A6000
 fi
 if [[ $stage == testcurve? ]]; then exec "$py" -u -m cognitive_ultrasound.phase3_testcurve "$out" "$data" "$PWD/checkpoints/official" "${stage: -1}"; fi
 exec "$py" -u -m "cognitive_ultrasound.phase3_$stage" "$out" "$data" "$PWD/checkpoints/official"
