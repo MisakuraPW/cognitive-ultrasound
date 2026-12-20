@@ -29,3 +29,53 @@ class Readout(unittest.TestCase):
         with patch("cognitive_ultrasound.student_casl.Adapter") as adapter:
             replay_engine("dummy",8)
             self.assertEqual(adapter.call_args.args[1],dict(initial_step=450,precision="float32",inference_steps=8,guidance_steps=8))
+
+class Innovation(unittest.TestCase):
+    def test_joint(self):
+        from cognitive_ultrasound.phase3_innovation import initial
+        rng=np.random.default_rng(3)
+        w=rng.standard_normal((112,112,3)).astype("f")
+        f=rng.standard_normal((3,56,112)).astype("f")
+        for k in ("real","prev","neutral","residual"):
+            v=initial(w,f,k)
+            np.testing.assert_array_equal(v[...,:2],w[...,:2])
+            np.testing.assert_allclose(v[::2,:,2]-v[1::2,:,2],w[::2,:,2]-w[1::2,:,2],atol=1e-6)
+        delta=initial(w,f,"real")-initial(w,f,"neutral")
+        np.testing.assert_allclose(delta,initial(w,f,"residual")-w,atol=1e-6)
+
+    def test_history_and_mask(self):
+        from cognitive_ultrasound.phase3_innovation import query
+        from cognitive_ultrasound.recon_single import advance
+        from types import SimpleNamespace
+        m=np.zeros((7,112),bool)
+        for i in range(7):
+            m[i,i::8]=True
+        y=np.arange(7,dtype="f")[:,None,None,None]*np.ones((7,112,112,1),"f")*m[:,None,:,None]
+        def run(*a):
+            def sample(buf,m,w,key):
+                return m+buf
+            return advance(sample,lambda k,n:np.arange(n),*a,np)[:1]
+        eng=SimpleNamespace(kernel=run)
+        cold=dict(resume_buffer=np.zeros((112,112,3),"f"),resume_mask=np.zeros((112,112,3),"f"))
+        cold["resume_mask"][...,1]=m[0]
+        for t in range(1,6):
+            r=query(eng,None,cold,y,m,np.arange(7),t)
+            z=query(eng,None,cold,y,m,np.arange(7),t,False)
+            np.testing.assert_array_equal(z[...,:2],r[...,:2])
+            self.assertFalse(z[...,2].any())
+            for j in range(3):
+                k=t-2+j
+                np.testing.assert_array_equal(r[0,:,j],m[k]*(k+1))
+            alt=y.copy()
+            alt[t+1:]=99
+            np.testing.assert_array_equal(query(eng,None,cold,alt,m,np.arange(7),t),r)
+
+    def test_neutral(self):
+        import torch
+        from cognitive_ultrasound.phase3_features import residual_zero
+        z=torch.randn(1,4,56,112)
+        mask=torch.zeros(1,112,dtype=torch.bool)
+        mask[:,::8]=True
+        y=residual_zero(z,mask)
+        self.assertFalse(y[:,:,1::8].any())
+        torch.testing.assert_close(y[:,::2,::8],z.mean(1)[:,:,::8])

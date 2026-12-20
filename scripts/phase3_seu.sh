@@ -44,7 +44,16 @@ if [[ $1 == submit ]]; then
     for g in "$root"/runtime/git/*/bin/git; do
         if [[ -x $g ]]; then gitbin=$g; break; fi
     done
-    /usr/bin/sbatch_wrapper --job-name="$name" --partition="$queue" --nodes=1 --ntasks-per-node=1 \
+    dep=()
+    if [[ $stage == innovation ]]; then
+        parent=$(sacct -j 2009130 -nXP -o JobID,JobName%60,State)
+        [[ $parent == "2009130|casl-phase3-readout|"* ]]
+        if [[ $parent != *COMPLETED* ]]; then
+            [[ $parent == *RUNNING* || $parent == *PENDING* ]]
+            dep=(--dependency=afterok:2009130)
+        fi
+    fi
+    /usr/bin/sbatch_wrapper "${dep[@]}" --job-name="$name" --partition="$queue" --nodes=1 --ntasks-per-node=1 \
         --cpus-per-task=3 --gres=gpu:1 --time=01:30:00 --output="$jobs/%x-%j.log" \
         "$src/scripts/phase3_seu.sh" run "$stage" "$src" "$cudnn" "$gitbin" "$prior"
     exit
