@@ -22,6 +22,10 @@ def test_stream_last_zero_and_no_leak():
     mu,prev,delta,e=derived(a["z"],a["y"],a["mask"])
     np.testing.assert_array_equal(prev[1:],mu[:-1])
     assert not e[0].any() and not (e*~a["mask"][:,None]).any()
+    from cognitive_ultrasound.rb_tail import extend
+    tail=extend(model,head,x.numpy(),{k:a[k][:3] for k in ("z","mask")},"test",x.device)
+    for k in ("z","mask"):
+        np.testing.assert_array_equal(tail[k],a[k][3:])
     x[-1]+=0.25
     b=acquire(model,head,x,init,"test",False)
     np.testing.assert_array_equal(a["mask"],b["mask"])

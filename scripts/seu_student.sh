@@ -78,6 +78,10 @@ if [[ $task =~ ^flow-student-belief-rb-x[abmn]$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" "${confirm[@]}"
 fi
 
+if [[ $task == flow-student-belief-rb-tail ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_tail "$out" "$data"
+fi
+
 if [[ $task == flow-student-belief-rb-extra ]]; then
     extra=(-u -m cognitive_ultrasound.rb_expand "$out" "$data" "$PWD/checkpoints/official")
     "$jax_python" "${extra[@]}" cold
