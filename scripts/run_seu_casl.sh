@@ -181,7 +181,7 @@ case ${1:-help} in
         fi
         log_dir="$root/jobs/acceptance"
         case $task in
-            belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs|belief-origin|belief-archive)
+            belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs|belief-origin|belief-spread|belief-archive)
                 partition=${3:-6240-36C-192G}
                 log_dir="$root/jobs/acceleration"
                 [[ -z $(squeue -h -u "$(id -un)" -n casl-$task -o '%i') ]] || exit 2
@@ -375,7 +375,7 @@ case ${1:-help} in
                 job_args+=("$(git -C "$repo/$dependency" rev-parse --verify HEAD)")
             done
         fi
-        if [[ $task == belief-cache || $task == belief-evolution || $task == belief-motion || $task == belief-equation || $task == belief-external || $task == belief-fusion || $task == belief-pairs || $task == belief-origin || $task == belief-archive ]]; then
+        if [[ $task == belief-cache || $task == belief-evolution || $task == belief-motion || $task == belief-equation || $task == belief-external || $task == belief-fusion || $task == belief-pairs || $task == belief-origin || $task == belief-spread || $task == belief-archive ]]; then
             archive="$root/runtime/belief-${job_args[0]}.tar"
             parts=(src)
             if [[ $task == belief-archive ]]; then parts+=(scripts/quickshow configs/student_1024_validation.json configs/student_1024.yaml configs/splits/split.yaml); fi

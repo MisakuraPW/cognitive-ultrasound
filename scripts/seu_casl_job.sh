@@ -36,7 +36,7 @@ check_layout() {
 }
 
 case $task in
-    belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs|belief-origin|belief-archive)
+    belief-cache|belief-evolution|belief-motion|belief-equation|belief-external|belief-fusion|belief-pairs|belief-origin|belief-spread|belief-archive)
         archive="$root/runtime/belief-$3.tar"
         [[ $(sha256sum "$archive" | cut -d ' ' -f1) == "$4" ]] || exit 2
         out="$root/jobs/acceleration/$task-$3"
@@ -47,6 +47,7 @@ case $task in
         export OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4 OMP_NUM_THREADS=4 MPLBACKEND=Agg
         cd "$out"
         export PYTHONPATH="$out/src"
+        if [[ $task == belief-spread ]]; then export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1; fi
         if [[ $task == belief-archive ]]; then
             export CUDA_VISIBLE_DEVICES="" PYTHONNOUSERSITE=1
             py="$env_dir/bin/python"
