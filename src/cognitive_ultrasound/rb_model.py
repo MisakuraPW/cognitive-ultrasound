@@ -3,8 +3,8 @@ import torch
 from torch import nn
 from .recon_bank import derived,windows
 
-ARMS=("b1","b2","b2i","b2d","b2u","bs","bset","bwmem","bfmem","nw","nfm")
-MEM=("bwmem","bfmem")
+ARMS=("b1","b2","b2i","b2d","b2u","bs","bset","bwmem","bmum","bupmem","bfmem","nw","nfm")
+MEM=("bwmem","bmum","bupmem","bfmem")
 
 
 def prepare(a):
@@ -59,7 +59,7 @@ class Reader(nn.Module):
         mu=dm=inn=sd=empty
         if self.arm not in ("b1","bwmem","nw"):
             mu=a["mu"]
-        if self.arm in ("bs","bset","b2u","bfmem","nfm"):
+        if self.arm in ("bs","bset","b2u","bupmem","bfmem","nfm"):
             dm,inn=a["dm"],a["innov"]
         elif self.arm=="b2i":
             inn=a["innov"]

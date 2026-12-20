@@ -17,8 +17,8 @@ CLIP=8
 BATCH=4
 
 
-def clips(n,epoch):
-    rng=np.random.default_rng([SEED,epoch])
+def clips(n,epoch,seed=SEED):
+    rng=np.random.default_rng([seed,epoch])
     return [(int(i),int(rng.integers(1,n[i]-CLIP+1))) for i in rng.permutation(len(n))]
 
 
@@ -93,6 +93,28 @@ def restore(path,model,opt,signature):
     return q["stats"]
 
 
+def train_plan(net,opt,raw,device,plan,key,epoch):
+    losses=[]
+    for j in range(0,len(plan),BATCH):
+        cache=[]
+        offsets=[]
+        for b,(i,s) in enumerate(plan[j:j+BATCH]):
+            a=raw[i]
+            left=max(0,s-2)
+            cache.append(data_for({k:v[left:s+CLIP] for k,v in a.items()}))
+            offsets.append((b,s-left))
+        a=mini(cache,offsets,device)
+        opt.zero_grad(set_to_none=True)
+        loss=objective(net,a,key)
+        if not torch.isfinite(loss):raise FloatingPointError("loss")
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(net.parameters(),1.,error_if_nonfinite=True)
+        opt.step()
+        losses.append(float(loss))
+        if j==0 or (j+BATCH)%256==0:print("TRAIN",epoch,j+BATCH,np.mean(losses),flush=True)
+    return losses
+
+
 def fit(out,net,root,index,device,signature,*,extension=None,epochs=EPOCHS,patience=3):
     opt=torch.optim.AdamW(net.parameters(),lr=2e-4,weight_decay=.0001)
     path=out/"state.pt"
@@ -112,26 +134,9 @@ def fit(out,net,root,index,device,signature,*,extension=None,epochs=EPOCHS,patie
         net.train()
         key=generator(device,"update",SEED,epoch)
         start=tick(device)
-        losses=[]
         plan=clips(lengths,epoch)
         if extension is not None:plan+=clips(lengths,epoch+1000)
-        for j in range(0,len(plan),BATCH):
-            cache=[]
-            offsets=[]
-            for b,(i,s) in enumerate(plan[j:j+BATCH]):
-                a=raw[i]
-                left=max(0,s-2)
-                cache.append(data_for({k:v[left:s+CLIP] for k,v in a.items()}))
-                offsets.append((b,s-left))
-            a=mini(cache,offsets,device)
-            opt.zero_grad(set_to_none=True)
-            loss=objective(net,a,key)
-            if not torch.isfinite(loss):raise FloatingPointError("loss")
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(net.parameters(),1.,error_if_nonfinite=True)
-            opt.step()
-            losses.append(float(loss))
-            if j==0 or (j+BATCH)%256==0:print("TRAIN",epoch,j+BATCH,np.mean(losses),flush=True)
+        losses=train_plan(net,opt,raw,device,plan,key,epoch)
         train_s=tick(device)-start
         net.eval()
         scores=[]
