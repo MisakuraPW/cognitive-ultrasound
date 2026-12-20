@@ -24,3 +24,16 @@ class TestMerge(unittest.TestCase):
             figure(Path(folder),ci)
             for ext in ("pdf","svg","png"):
                 self.assertTrue((Path(folder)/("curve."+ext)).stat().st_size>2000)
+
+    def test_tradeoff(self):
+        from cognitive_ultrasound.curve_frontier import pareto,summarize,figure
+        import numpy as np
+        np.testing.assert_array_equal(pareto(np.array([1.,1.,3.,4.]),np.array([2.,1.,2.,3.])),[1,0,0,1])
+        rows=[dict(case=i,steps=k,dps=g,ms=k+.6*g+i/100,all_psnr=20+np.log(k)+i/10,
+                   all_ssim=.7+g*.001+i/1000,all_unobserved_mae=.1-g*.0001+i/2000)
+              for k,g in c.ARMS for i in range(6)]
+        data=summarize(rows)
+        assert len(data)==33
+        with TemporaryDirectory() as d:
+            figure(Path(d),data)
+            assert (Path(d)/"pareto.svg").stat().st_size>2000
