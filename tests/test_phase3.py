@@ -79,3 +79,28 @@ class Innovation(unittest.TestCase):
         y=residual_zero(z,mask)
         self.assertFalse(y[:,:,1::8].any())
         torch.testing.assert_close(y[:,::2,::8],z.mean(1)[:,:,::8])
+
+class Chunks(unittest.TestCase):
+    def test_prefix_only(self):
+        from cognitive_ultrasound.phase3_blocks import seeds,inputs,T
+        m=np.zeros((T+1,112),bool)
+        for t in range(T+1):
+            m[t,t%8::8]=True
+        y=np.arange(T+1,dtype="f")[:,None,None,None]*np.ones((T+1,112,112,1),"f")*m[:,None,:,None]
+        c=dict(resume_buffer=np.zeros((112,112,3),"f"),resume_mask=np.zeros((112,112,3),"f"),resume_posterior_samples=np.zeros((2,112,112,3),"f"))
+        c["resume_mask"][...,1]=m[0]
+        h=seeds(m,y,c)
+        np.testing.assert_array_equal(h[1:,0,0],[[6,7,8],[14,15,16],[22,23,24]])
+        aux=y.copy()
+        aux[9:]+=1
+        np.testing.assert_array_equal(seeds(m,aux,c)[:2],h[:2])
+        buf,h,keys,_,_=inputs(m,y,c,np.arange(T))
+        for t in range(2,T+1):
+            np.testing.assert_array_equal(h[t-1,0,:,:2],m[t-2:t].T)
+            np.testing.assert_array_equal(buf[t-1,...,2],y[t-1,...,0])
+
+    def test_one_left_boundary(self):
+        from cognitive_ultrasound.phase3_blocks import exchange
+        h=np.arange(4*8).reshape(4,8)
+        result=exchange(h,np.array([-1,0,0,0]),np)
+        np.testing.assert_array_equal(result,[-1,7,15,23])
