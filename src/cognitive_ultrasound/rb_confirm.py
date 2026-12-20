@@ -121,6 +121,13 @@ def diffusion(checkpoint,info):
     return run,dict(device=engines[8].jax.devices()[0].device_kind)
 
 
+def clocks(dt,n,diff):
+    warm=dt if diff else dt[1:]
+    if len(warm)!=n-1 or n<3:raise ValueError("frame timing")
+    return dict(first_ms=warm[0]*1000,steady_ms=warm[1:].mean()*1000,
+                p95_ms=np.quantile(warm[1:],.95)*1000,warm_s=warm.sum())
+
+
 def main(out,data,checkpoint,group):
     start=clock()
     root,info,index,lock,rows=verified(out,group)
@@ -139,11 +146,12 @@ def main(out,data,checkpoint,group):
             for arm,img,dt,extra in run(i,a,cold):
                 img=np.where(a["mask"][:,None],a["y"],img)
                 cost=a["neutral_ms"].sum()/1000 if arm=="response8" else 0
+                tm=clocks(dt,len(img),group=="xa")
                 values.append(dict(case=i,arm=arm,stratum="additional200" if i<296 else "early104",
                     warm=len(img)-1,**metrics(a["label"],img,a["mask"],a["z"]),
                     cold_s=float(cold["seconds"]),action_ms=a["action_ms"][1:].mean(),
-                    acquisition_s=float(a["online_s"]),extra_s=cost,steady_ms=dt[1:].mean()*1000,
-                    p95_ms=np.quantile(dt[1:],.95)*1000,serial_s=float(a["online_s"])+cost+dt[1:].sum(),**extra))
+                    acquisition_s=float(a["online_s"]),extra_s=cost,**tm,
+                    serial_estimate_s=float(a["online_s"])+cost+tm["warm_s"],**extra))
             atomic_json(dest,dict(signature=signature,rows=values))
         record=read_json(dest)
         if record["signature"]!=signature:raise ValueError("resume")
