@@ -72,6 +72,10 @@ if [[ $task == flow-student-belief-fusion-history ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.fusion_history "$out" "$data" "$PWD/checkpoints/official"
 fi
 
+if [[ $task == flow-student-belief-recon-check ]]; then
+    exec "$jax_python" -u -m cognitive_ultrasound.recon_single "$out" "$data" "$PWD/checkpoints/official"
+fi
+
 if [[ $task == flow-student-belief-fusion-margin ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.fusion_margin "$out" "$data"
 fi
