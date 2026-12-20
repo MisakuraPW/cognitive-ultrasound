@@ -383,7 +383,7 @@ def make_teacher(data, jobs, checkpoint, output, config=None):
 def replay_engine(checkpoint, warm_steps):
     if warm_steps == 50:
         return Official(checkpoint)
-    if warm_steps not in (4,16):
+    if warm_steps not in (4,8,16):
         raise ValueError("Unknown fixed-mask reconstruction step count")
     model = Official.__new__(Official)
     model.adapter = Adapter(
