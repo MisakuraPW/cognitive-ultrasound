@@ -36,8 +36,9 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
-        if [[ $task =~ ^flow-student-belief-rb-x[abmn]$ ]]; then
+        if [[ $task =~ ^flow-student-belief-rb-x[abmn]$ || $task == flow-student-belief-rb-long-* ]]; then
             case "$task" in
+                *-long-*) ids=(2016847) ;;
                 *-xb) ids=(2016437 2016442 2016443 2016444 2016445) ;;
                 *-xm) ids=(2016448 2016449) ;;
                 *-xn) ids=(2016446 2016447) ;;
@@ -167,7 +168,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-(rb-(diff|b1|b2|b2u|bs|bset|bwmem|bfmem|nw|nfm)-[1-9][0-9]*|rb-cache|rb-tail|rb-extra|rb-x[abmn]|decision|local-correct|adapt-(f0|f2)|recon-(check|audit)|probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-margin|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
+            if [[ $task =~ ^flow-student-belief-(rb-(diff|b1|b2|b2u|bs|bset|bwmem|bfmem|nw|nfm)-[1-9][0-9]*|rb-cache|rb-tail|rb-long-(b1|b2|b2i|b2d|b2u|bwmem|bfmem)|rb-extra|rb-x[abmn]|decision|local-correct|adapt-(f0|f2)|recon-(check|audit)|probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-margin|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-1024-a-large-1937651-1937654/selected.pt"
                 test -s "$root/jobs/acceleration/flow-student-1024-teacher-1937651/complete.json"
             elif [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then

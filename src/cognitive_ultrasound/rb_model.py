@@ -3,7 +3,7 @@ import torch
 from torch import nn
 from .recon_bank import derived,windows
 
-ARMS=("b1","b2","b2u","bs","bset","bwmem","bfmem","nw","nfm")
+ARMS=("b1","b2","b2i","b2d","b2u","bs","bset","bwmem","bfmem","nw","nfm")
 MEM=("bwmem","bfmem")
 
 
@@ -61,6 +61,10 @@ class Reader(nn.Module):
             mu=a["mu"]
         if self.arm in ("bs","bset","b2u","bfmem","nfm"):
             dm,inn=a["dm"],a["innov"]
+        elif self.arm=="b2i":
+            inn=a["innov"]
+        elif self.arm=="b2d":
+            dm=a["dm"]
         if self.arm in ("bs","bset","nfm","bfmem"):
             sd=a["z"].std(1,unbiased=False)
         # Shared spatial encoder. Only set treatment exposes particle identity to convolution.

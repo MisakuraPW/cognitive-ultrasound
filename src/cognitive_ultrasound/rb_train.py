@@ -93,7 +93,7 @@ def restore(path,model,opt,signature):
     return q["stats"]
 
 
-def fit(out,net,root,index,device,signature):
+def fit(out,net,root,index,device,signature,*,extension=None,epochs=EPOCHS,patience=3):
     opt=torch.optim.AdamW(net.parameters(),lr=2e-4,weight_decay=.0001)
     path=out/"state.pt"
     stats=dict(curve=[],best=-1e9,epoch=0,bad=0,signature=signature)
@@ -102,17 +102,19 @@ def fit(out,net,root,index,device,signature):
     raw=[]
     for i in range(len(index["train"])):
         a=item(root,index,"train",i)
+        if extension is not None:a=extension(i,a)
         raw.append({k:a[k] for k in ("mask","y","label","z")})
         if (i+1)%128==0:print("LOAD",i+1,flush=True)
     dev=[data_for(item(root,index,"dev",i)) for i in range(len(index["dev"]))]
     lengths=[len(r["z"]) for r in raw]
-    for epoch in range(len(stats["curve"])+1,EPOCHS+1):
-        if stats["bad"]>=3:break
+    for epoch in range(len(stats["curve"])+1,epochs+1):
+        if stats["bad"]>=patience:break
         net.train()
         key=generator(device,"update",SEED,epoch)
         start=tick(device)
         losses=[]
         plan=clips(lengths,epoch)
+        if extension is not None:plan+=clips(lengths,epoch+1000)
         for j in range(0,len(plan),BATCH):
             cache=[]
             offsets=[]
