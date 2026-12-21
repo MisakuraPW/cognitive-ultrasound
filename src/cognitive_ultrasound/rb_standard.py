@@ -79,7 +79,7 @@ def check_eager(api,x,n,late,eager):
     return max([err(u,w) if late else 0.]+[err(torch.cat(p),torch.cat(q)) for p,q in zip(zip(*a),zip(*b))])
 
 
-def case(api,x,n,i,ref,modes,eager=None):
+def case(api,x,n,i,ref,modes,eager=None,keep_actions=False):
     proof=None if eager is None else check_eager(api,x,n,"late" in modes,eager)
     rows,times=[],{}
     truth=x.cpu().numpy()
@@ -108,7 +108,9 @@ def case(api,x,n,i,ref,modes,eager=None):
         rows.append(dict(case=i,mode=mode,wait_frames=int(u is not None),mask=raw(mask),wall_s=wall,
                          cold_ms=dt[0,1],first_warm_ms=dt[1,1],decision_ms=dt[2:,0].mean(),
                          steady_ms=dt[2:,1].mean(),eager_error=proof,**metrics))
-    return dict(rows=rows,times=times)
+    result=dict(rows=rows,times=times)
+    if keep_actions:result["bits"]=np.packbits(mask,axis=1).tobytes().hex()
+    return result
 
 
 def aggregate(cases,modes,adaptive,identity):

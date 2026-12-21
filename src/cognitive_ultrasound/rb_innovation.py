@@ -69,17 +69,34 @@ class Increment(nn.Module):
         self.register_buffer("distance",torch.exp(-(d[:,None]-d).abs()[None]/
                              torch.tensor([1,2,3,4,6,8,12,16])[:,None,None]))
 
-    def forward(self,x,corr=None):
+    def factors(self,x):
         # All arms share an identical network. One additional input only in J.
         x=x[:,:WIDTH[ARMS.index(self.arm)]]
         x=torch.nn.functional.pad(x,(0,0,0,62-x.shape[1]))
         h=self.body(x)
         base,key,a=self.output(h).split((1,8,8),1)
+        return base[:,0],key,a,self.query(h)
+
+    def sampled(self,x,corr,order,cols,pos):
+        # Exactly the proposed perturbation at the historical prefix. No
+        # supervision from a different trajectory after the swapped action.
+        b,key,a,q=self.factors(x)
+        def gather(v,j):
+            return v.gather(2,j[:,None].expand(-1,8,-1))
+        k=gather(key,order)
+        r=self.distance[:,order[:,:,None],cols[:,None,:]].permute(1,0,2,3)
+        if self.arm=="j":r=r+.5*corr
+        pair=k.transpose(1,2)@gather(q,cols)/8**.5+(gather(a,order)[:,:,:,None]*r).mean(1)
+        valid=torch.arange(14,device=x.device)[None,:]<pos[:,None]
+        return .5*b.gather(1,cols).tanh()+(.25/13)*(pair.tanh()*valid[:,:,None]).sum(1)
+
+    def forward(self,x,corr=None):
+        base,key,a,q=self.factors(x)
         relation=self.distance[None]
         if self.arm=="j":relation=relation+.5*corr
-        pair=key.transpose(1,2)@self.query(h)/8**.5+(a[:,:,:,None]*relation).mean(1)
+        pair=key.transpose(1,2)@q/8**.5+(a[:,:,:,None]*relation).mean(1)
         # Total shift for any candidate after 0..13 picks is below .75 base SD.
-        return .5*base[:,0].tanh(),(.25/13)*pair.tanh()
+        return .5*base.tanh(),(.25/13)*pair.tanh()
 
     def adjust(self,b,w,scores,s,c):
         prior,scale=local(b,c.age)

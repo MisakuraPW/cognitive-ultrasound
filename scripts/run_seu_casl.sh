@@ -36,6 +36,17 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        if [[ $task =~ ^flow-student-belief-rb-inc-([shmvj])-([1-9][0-9]*)$ ]]; then
+            id=${BASH_REMATCH[2]}
+            parent=flow-student-belief-rb-swaps
+            row=$(sacct -X -u "$(id -un)" -j "$id" -nP --format=JobIDRaw,JobName%72,State)
+            [[ $row == "$id|casl-$parent|"* ]] || exit 2
+            case "${row##*|}" in
+                COMPLETED) test -s "$root/jobs/acceleration/$parent-$id/complete.json" ;;
+                PENDING|RUNNING|CONFIGURING|COMPLETING) dependency=(--dependency="afterok:$id" --kill-on-invalid-dep=yes) ;;
+                *) echo "Swap bank unavailable $row" >&2; exit 2 ;;
+            esac
+        fi
         # Limit independent replay groups to two chains without reserving a GPU.
         if [[ $task == flow-student-belief-rb-std-* && -n ${RB_STD_AFTER:-} ]]; then
             [[ $RB_STD_AFTER =~ ^[1-9][0-9]*$ ]] || exit 2
@@ -254,7 +265,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task == flow-student-belief-rb-swaps ]]; then
+            if [[ $task == flow-student-belief-rb-swaps || ( $task == flow-student-belief-rb-inc-* && ${parent:-} == flow-student-belief-rb-swaps ) ]]; then
                 test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"
             elif [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine|classic|density|cover|ages|gaps|cold|direct)$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"
@@ -350,7 +361,7 @@ case ${1:-help} in
                 wall=12:00:00
                 cards=1
                 if [[ $task == flow-student-belief-rb-rt-* ]]; then wall=03:00:00; fi
-                if [[ $task == flow-student-belief-rb-matched-* || $task == flow-student-belief-rb-swaps || $task == flow-student-belief-rb-std-* || $task == flow-student-belief-rb-blind ]]; then wall=07:00:00; fi
+                if [[ $task == flow-student-belief-rb-matched-* || $task == flow-student-belief-rb-inc-* || $task == flow-student-belief-rb-swaps || $task == flow-student-belief-rb-std-* || $task == flow-student-belief-rb-blind ]]; then wall=07:00:00; fi
                 if [[ $task == flow-student-belief-fusion-* ]]; then wall=03:00:00; fi
                 if [[ $task == flow-student-belief-adapt-* || $task == flow-student-belief-decision || $task == flow-student-belief-local-correct ]]; then wall=03:00:00; fi
                 if [[ $task == flow-student-belief-fusion-final ]]; then wall=12:00:00; fi
