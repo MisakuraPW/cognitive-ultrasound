@@ -218,7 +218,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf)$ ]]; then
+            if [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf|localf|spreadf)$ ]]; then
                 # Independent cold start. No teacher archive or FM weights for jumpw.
                 if [[ $task != *-jumpw && $task != *-lastw ]]; then
                     test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"

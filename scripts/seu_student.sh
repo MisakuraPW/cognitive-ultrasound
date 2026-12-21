@@ -128,7 +128,7 @@ fi
 if [[ $task =~ ^flow-student-belief-rb-dual-(carry|predict|w)-(811|2718)$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_dual_run "$out" "$data" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 fi
-if [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf)$ ]]; then
+if [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf|localf|spreadf)$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_matched "$out" "$data" "${BASH_REMATCH[1]}"
 fi
 if [[ $task == flow-student-belief-rb-age ]]; then

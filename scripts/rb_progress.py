@@ -147,6 +147,8 @@ def summarize_pairs(root,ids):
                 raise ValueError("adaptive trajectory mismatch")
             pairs.extend([("matched-lastf","matched-lastw"),("matched-lastf","matched-jumpf"),
                           ("matched-lastw","matched-jumpw"),("matched-scoref","matched-lastf")])
+        pairs.extend([("matched-localf","matched-scoref"),("matched-spreadf","matched-lastf"),
+                      ("matched-spreadf","matched-jumpf"),("matched-localf","matched-spreadf")])
         pairs.extend([("density-"+a,"density-"+b) for a,b in
                       [("shared","jump"),("last","jump"),("mean","jump"),("particles","jump"),
                        ("mean","last"),("particles","last"),("particles","mean")]])

@@ -12,6 +12,12 @@ from .predict_core import packed, process_noise, reveal, generator, tick
 from .hybrid_contract import truth, lock_cohort, ROOT
 from .cross_lock import ORDER
 from .rb_cover import Sweep
+from .rb_age import AgeHead
+
+SCORE_ARMS=("scoref","localf")
+TRACE=dict(localf="local",spreadf="spread",scoref="score",lastw="last",lastf="last")
+RISK="3f7b06fa613f6e2eddb935b7e4824f47a9890503c26ceccc21be1d5fa3441d2f"
+LOCAL_COEF=.5
 
 
 def cohort():
@@ -27,25 +33,30 @@ def cohort():
 
 def frozen(root,arm,d):
     if arm in ("jumpw","lastw"):return None,{}
-    if arm not in ("jumpf","scoref","lastf"):raise ValueError(arm)
+    if arm not in ("jumpf","scoref","lastf","localf","spreadf"):raise ValueError(arm)
     p=root/(PREFIX+"cold-flow-2027840")
     s=read_json(p/"selected.json")
     if s["sha"]!=WEIGHTS["flow.pt"]:raise ValueError("cold selection")
     paths={"flow.pt":p/s["file"],"f0.pt":root/"flow-student-1024-a-large-1937651-1937654"/"selected.pt"}
-    if arm=="scoref":paths["score.pt"]=root/"flow-student-belief-hset-score-1977239"/"selected.pt"
+    if arm in SCORE_ARMS:paths["score.pt"]=root/"flow-student-belief-hset-score-1977239"/"selected.pt"
     hashes={k:sha256(v) for k,v in paths.items()}
-    models=ColdFlow(),StudentFlow("a-large",stable=True),Strategy("score" if arm=="scoref" else "original")
+    models=ColdFlow(),StudentFlow("a-large",stable=True),Strategy("score" if arm in SCORE_ARMS else "original")
     for key,model in zip(("flow.pt","f0.pt","score.pt"),models):
         if key in paths:
             if hashes[key]!=WEIGHTS[key]:raise ValueError(key)
             weights=load(paths[key])
             model.load_state_dict(weights["model"] if key=="f0.pt" else weights)
         model.eval().requires_grad_(False).to(d)
+    if arm=="spreadf":
+        p=root/(PREFIX+"risk-2032314")/"predictors.json"
+        if sha256(p)!=RISK:raise ValueError("wrong next-risk model")
+        hashes["risk"]=RISK
+        models=(*models,read_json(p)["next"])
     return models,hashes
 
 
 def action(t,arm,d,models,z):
-    if arm=="scoref" and t:
+    if arm in SCORE_ARMS and t:
         _,net,head=models
         return head.plan(net,z)[0]
     return (torch.arange(112,device=d)%8==3*t%8)[None]
@@ -53,8 +64,8 @@ def action(t,arm,d,models,z):
 
 def check(m,arm):
     if m.dtype!=bool or m.shape[1:]!=(112,) or not (m.sum(1)==14).all():raise ValueError("line count")
-    n=1 if arm=="scoref" else len(m)
-    if arm.startswith("last"):
+    n=1 if arm in SCORE_ARMS else len(m)
+    if arm.startswith("last") or arm=="spreadf":
         n=min(8,len(m))
         k=(len(m)-n)//16
         if not m[n:n+16*k].reshape(k,16,112).any(1).all():raise ValueError("missed aligned block")
@@ -67,11 +78,15 @@ def stream(x,name,arm,models,reader=None,delayed=True):
     d=x.device
     if (models is None)!=(arm in ("jumpw","lastw")):raise ValueError("model use")
     if models is not None:
-        flow,net,head=models
+        flow,net,head=models[:3]
+        if arm=="localf":
+            head=AgeHead(head,"local",LOCAL_COEF)
+            models=(flow,net,head)
         cold=generator(d,name,"blind-start")
         rng=generator(d,name,"online")
         torch.randn(1,2,56,112,device=d,generator=rng)  # exact warm stream offset
     sweep=Sweep("last",None,d) if arm.startswith("last") else None
+    if arm=="spreadf":sweep=Sweep("spread",models[3],d)
     z=s=None
     measurements,masks,states=[],[],[]
     now,late,priors,clock=[],[],[],[]
@@ -82,10 +97,10 @@ def stream(x,name,arm,models,reader=None,delayed=True):
         masks.append(m.cpu())
         ready=tick(d)
         y=reveal(x[t:t+1],m)
-        if sweep is not None:sweep.observe(y,m,None)
         if models is not None:
             if t:z=head.assimilate(net,z,y,m,process_noise(net,packed(net,z),rng),None)
             else:z=flow.draw(y,m,cold,"flow")
+        if sweep is not None:sweep.observe(y,m,z if arm=="spreadf" else None)
         if reader is None:
             measurements.append(y)
             if z is not None:states.append(z)
@@ -143,11 +158,12 @@ def video(data,part,name,d):
 
 def prior_trace(root,part,i,m,rule):
     # Optional post-hoc identity check only. Archived masks never feed the stream.
-    file=root/(PREFIX+"cover-2032735")/part/f"{i:03}.json"
+    job="age-2032949" if rule=="local" else "cover-2032735"
+    file=root/(PREFIX+job)/part/f"{i:03}.json"
     if not file.exists():return 0
     receipt=read_json(file)
     if receipt["bits"][rule]!=np.packbits(m,axis=1).tobytes().hex():
-        raise ValueError(rule+" vs 2032735")
+        raise ValueError(rule+" vs "+job)
     return 1
 
 
@@ -168,6 +184,7 @@ def main(out,data,arm):
         batch=BATCH,patience=8,delta=.005,epochs=LIMIT,dev="equal current/lag1 t=1..N-2 PSNR dev100",
         cohort=identity,groups=digest(groups),inputs=digest(sources),weights=weights,
         cold="phase0, no prior files",nfe=[4,2] if models else [0,0],precision="FP32",
+        local_coef=LOCAL_COEF if arm=="localf" else None,
         rng="blind-start, online offset 2x56x112" if models else "none")
     bind(out,lock)
     if not (out/"selected.json").exists():
@@ -213,14 +230,13 @@ def main(out,data,arm):
             m=np.unpackbits(np.frombuffer(bytes.fromhex(rec["bits"]),np.uint8)).reshape(row["frames"],112).astype(bool)
             if rec["sig"]!=sig or row["case"]!=i or row["mask"]!=raw(m):raise ValueError("resume")
             check(m,arm)
-            if arm=="scoref" or arm.startswith("last"):
-                checked+=prior_trace(out.parent,part,i,m,"score" if arm=="scoref" else "last")
+            if arm in TRACE:checked+=prior_trace(out.parent,part,i,m,TRACE[arm])
             rows.append(row)
             if i<2 or (i+1)%25==0:print("MATCHED",part,i+1,round(perf_counter()-start,1),flush=True)
         if sum(r["frames"] for r in rows)!=total:raise ValueError("frame coverage")
         if part=="val":table(out/"val.csv",rows)
         summary.append(dict(split=part,arm=arm,frames=total,n=len(rows),epoch=sel["epoch"],
-            matched_2032735=checked,masks=digest([r["mask"] for r in rows]),
+            matched_2032735=0 if arm=="localf" else checked,matched_2032949=checked if arm=="localf" else 0,masks=digest([r["mask"] for r in rows]),
             **{k:np.mean([r[k] for r in rows]) for k in ("all_psnr","all_ssim","all_unobserved_mae",
                 "all_temporal_mae","tail_psnr","first8_psnr","worst8_psnr","cold_psnr","late_all_psnr",
                 "lag1_psnr","late_lag1_psnr","plan_ms","observe_ms","reader_ms","extra_ms","instant_ms",

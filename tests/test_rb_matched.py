@@ -57,6 +57,26 @@ class TestMatched(unittest.TestCase):
         future=r.stream(torch.cat([x[:7],-x[7:]]),"b","lastw",None)
         self.assertTrue(torch.equal(a["mask"][:8],future["mask"][:8]))
 
+    def test_matched_online_reference(self):
+        from cognitive_ultrasound.rb_cover_run import Feedback,rollout
+        from cognitive_ultrasound.rb_age import scan
+        from cognitive_ultrasound.rb_online import Reader
+        flow,net,head=self.nets
+        reader=Reader("bfmem").eval()
+        correction=Feedback("plain").eval()
+        c=dict(coefficients=(torch.randn(35,4,2)*.1).tolist())
+        x=torch.cat([self.x,self.x[:6]])
+        for arm in ("localf","spreadf"):
+            mods=self.nets if arm=="localf" else (*self.nets,c)
+            a=r.stream(x,"same",arm,mods)
+            if arm=="localf":
+                ref=scan((net,head,reader),flow,correction,"same",x,"local",.5)
+            else:
+                ref=rollout((net,head,reader),flow,correction,c,"same",x,"spread")
+            np.testing.assert_array_equal(ref[2],a["mask"].numpy())
+            b=r.stream(torch.where(a["mask"][:,None],x,-x),"same",arm,mods)
+            for k in ("mask","z","y"):self.assertTrue(torch.equal(a[k],b[k]))
+
     def test_causality(self):
         net=r.Dual("predict").eval()
         x=self.x[:7]
