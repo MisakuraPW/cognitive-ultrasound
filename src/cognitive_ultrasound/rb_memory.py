@@ -107,10 +107,10 @@ def evaluate_dev(net,dev,device):
     return scores
 
 
-def fit(out,net,lock,device,raw,dev):
+def fit(out,net,lock,device,raw,dev,*,first=FIRST,limit=LIMIT,wait=WAIT):
     seed=lock["seed"]
     lengths=[len(r["z"]) for r in raw]
-    plans=[digest(schedule(lengths,e,seed)) for e in range(1,LIMIT+1)]
+    plans=[digest(schedule(lengths,e,seed)) for e in range(1,limit+1)]
     path=out/"state.pt"
     opt=optimizer(net)
     sig=digest(lock)
@@ -128,16 +128,16 @@ def fit(out,net,lock,device,raw,dev):
         else:
             net.load_state_dict(q["weights"])
             opt.load_state_dict(q["optimizer"])
-            stats.update(done=FIRST,start=info)
+            stats.update(done=first,start=info)
             stats["curve"]=[dict(epoch=r["epoch"],loss=r["loss"],reused=True,
                                 train_s=r["train_s"],plan=plans[r["epoch"]-1]) for r in q["stats"]["curve"]]
     print("INITIAL",stats["start"],flush=True)
-    # Epoch 24 is the first eligible checkpoint for all eight runs. Discard old dev32/bad.
-    while stats["bad"]<WAIT:
+    # First eligible epoch is fixed before training, with no inherited development score.
+    while stats["bad"]<wait:
         done=stats["done"]
-        if done==FIRST and stats["epoch"]==0:
-            epoch=FIRST
-        elif done==LIMIT:break
+        if done==first and stats["epoch"]==0:
+            epoch=first
+        elif done==limit:break
         else:
             epoch=done+1
             net.train()
@@ -148,7 +148,7 @@ def fit(out,net,lock,device,raw,dev):
             stats["curve"].append(dict(epoch=epoch,loss=float(np.mean(losses)),reused=False,
                                       train_s=tick(device)-t,plan=plans[epoch-1]))
             stats["done"]=epoch
-        if epoch>=FIRST:
+        if epoch>=first:
             t=tick(device)
             scores=evaluate_dev(net,dev,device)
             val=float(np.mean(scores))
@@ -162,11 +162,11 @@ def fit(out,net,lock,device,raw,dev):
         snapshot(path,net,opt,stats)
     table(out/"curve.csv",stats["curve"])
     table(out/"dev100.csv",[dict(epoch=e,case=i,psnr=v)
-           for e,s in enumerate(stats["scores"],FIRST) for i,v in enumerate(s)])
+           for e,s in enumerate(stats["scores"],first) for i,v in enumerate(s)])
     best=out/f"best-{stats['epoch']}.pt"
     atomic_json(out/"selected.json",dict(file=best.name,sha=sha256(best),signature=sig,
         epoch=stats["epoch"],best=stats["best"],start=stats["start"],updates=stats["done"]*512,
-        stop="patience" if stats["bad"]>=WAIT else "budget",plans=stats["plans"]))
+        stop="patience" if stats["bad"]>=wait else "budget",plans=stats["plans"]))
 
 
 def main(out,data,arm,seed):

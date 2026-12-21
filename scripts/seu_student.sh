@@ -89,6 +89,9 @@ fi
 if [[ $task =~ ^flow-student-belief-rb-back([01])$ ]]; then
     exec "$jax_python" -u -m cognitive_ultrasound.rb_back "$out" "$data" "$PWD/checkpoints/official" "${BASH_REMATCH[1]}"
 fi
+if [[ $task =~ ^flow-student-belief-rb-null-(nw|nfm)$ ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_null "$out" "$data" "${BASH_REMATCH[1]}"
+fi
 if [[ $task == flow-student-belief-rb-live ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_live "$out" "$data"
 fi
