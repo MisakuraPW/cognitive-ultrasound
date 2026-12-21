@@ -36,6 +36,16 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        if [[ $task == flow-student-belief-rb-online ]]; then
+            id=2027840
+            row=$(sacct -X -u "$(id -un)" -j "$id" -nP --format=JobIDRaw,JobName%72,State)
+            [[ $row == "$id|casl-flow-student-belief-rb-cold-flow|"* ]] || exit 2
+            case "${row##*|}" in
+                COMPLETED) test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-$id/complete.json" ;;
+                PENDING|RUNNING|CONFIGURING|COMPLETING) dependency=(--dependency="afterok:$id" --kill-on-invalid-dep=yes) ;;
+                *) echo "Flow cold start unavailable $row" >&2; exit 2 ;;
+            esac
+        fi
         if [[ $task =~ ^flow-student-belief-rb-choose-(geom|belief)-([1-9][0-9]*)$ ]]; then
             id=${BASH_REMATCH[2]}
             row=$(sacct -X -u "$(id -un)" -j "$id" -nP --format=JobIDRaw,JobName%72,State)
@@ -208,7 +218,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-(rb-(diff|b1|b2|b2u|bs|bset|bwmem|bfmem|nw|nfm)-[1-9][0-9]*|rb-cache|rb-tail|rb-live|rb-multi-(w|fm|hist|corr)-(811|2718)|rb-choose-(geom|belief)-[1-9][0-9]*|rb-choose-base|rb-choose-labels|rb-cold-(analytic|flow)|rb-extend-(bwmem|bfmem)-(811|2718)|rb-hot|rb-feedback-(w|fm|joint|plain)|rb-dual-(carry|predict|w)-(811|2718)|rb-density|rb-cross|rb-testbank|rb-test-(locked|lag[01]|(b1|b2|b2i|b2d|b2u|bs|bset)-(811|2718))|rb-null-(nw|nfm)|rb-back[01]|rb-membank|rb-mem-(bwmem|bmum|bupmem|bfmem)-(811|2718)|rb-long-(b1|b2|b2i|b2d|b2u|bwmem|bfmem)|rb-extra|rb-x[abmn]|decision|local-correct|adapt-(f0|f2)|recon-(check|audit)|probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-margin|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
+            if [[ $task =~ ^flow-student-belief-(rb-(diff|b1|b2|b2u|bs|bset|bwmem|bfmem|nw|nfm)-[1-9][0-9]*|rb-cache|rb-tail|rb-live|rb-multi-(w|fm|hist|corr)-(811|2718)|rb-choose-(geom|belief)-[1-9][0-9]*|rb-choose-base|rb-choose-labels|rb-cold-(analytic|flow)|rb-extend-(bwmem|bfmem)-(811|2718)|rb-hot|rb-feedback-(w|fm|joint|plain)|rb-dual-(carry|predict|w)-(811|2718)|rb-online|rb-density|rb-cross|rb-testbank|rb-test-(locked|lag[01]|(b1|b2|b2i|b2d|b2u|bs|bset)-(811|2718))|rb-null-(nw|nfm)|rb-back[01]|rb-membank|rb-mem-(bwmem|bmum|bupmem|bfmem)-(811|2718)|rb-long-(b1|b2|b2i|b2d|b2u|bwmem|bfmem)|rb-extra|rb-x[abmn]|decision|local-correct|adapt-(f0|f2)|recon-(check|audit)|probe|f1|f2|m7|predict|policy|coupled|paired500|evolve|cross|memory|calibrate|extra|response|fusion-(pilot|expand)|fusion-(continue1|real[12]|dist[12])|fusion-engine|fusion-(pilot2|graph)|fusion-(expand2|history)|fusion-final|fusion-long|fusion-projection|fusion-margin|fusion-stress|fusion-ref|hset-(update|score|particles|structured|joint|fixed))$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-1024-a-large-1937651-1937654/selected.pt"
                 test -s "$root/jobs/acceleration/flow-student-1024-teacher-1937651/complete.json"
             elif [[ $task == "$student_prefix-teacher" || $task == flow-student-v2-diagnostic ]]; then
