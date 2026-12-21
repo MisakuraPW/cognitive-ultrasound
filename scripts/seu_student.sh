@@ -95,6 +95,9 @@ fi
 if [[ $task =~ ^flow-student-belief-rb-test-(locked|(b1|b2|b2i|b2d|b2u|bs|bset)-(811|2718))$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_test "$out" "$data" "${BASH_REMATCH[1]}"
 fi
+if [[ $task =~ ^flow-student-belief-rb-test-lag([01])$ ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_lag "$out" "$data" "${BASH_REMATCH[1]}"
+fi
 if [[ $task == flow-student-belief-rb-testbank ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_testbank "$out" "$data"
 fi

@@ -31,7 +31,7 @@ def input_step(w,prev,z,y,m,depth):
 
 
 @torch.no_grad()
-def stream(net,head,reader,truth,initial,name):
+def stream(net,head,reader,truth,initial,name,delay=None):
     device=truth.device
     depth=torch.as_tensor(np.linspace(-1,1,56,dtype="f"),device=device)[None,:,None].expand(1,56,112)
     rng=generator(device,name,"online")
@@ -55,6 +55,7 @@ def stream(net,head,reader,truth,initial,name):
         assimilated=tick(device)
         one,history,prev=input_step(history,prev,z,y,m,depth)
         img,state=sequence(reader,one,state)
+        if delay is not None:delay(one,img,state)
         end=tick(device)
         times.append((action-start,assimilated-action,end-assimilated,end-start))
         images.append(img[0,0])
