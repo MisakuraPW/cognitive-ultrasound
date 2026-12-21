@@ -126,6 +126,13 @@ def summarize_pairs(root,ids):
                 ("dual-predict","dual-carry"),("dual-predict","dual-w"),
                 ("multi-corr","multi-w"),("multi-corr","bfmem"),
                 ("extend-bfmem","extend-bwmem"),("extend-bfmem","bfmem"),("extend-bwmem","bwmem")]
+        if "matched-jumpw" in groups:
+            if set(groups)!={"matched-jumpw","matched-jumpf","matched-scoref"}:
+                raise ValueError("incomplete comparison")
+            if [r["mask"] for r in groups["matched-jumpw"]]!=[r["mask"] for r in groups["matched-jumpf"]]:
+                raise ValueError("jump trajectory mismatch")
+            pairs.extend([("matched-jumpf","matched-jumpw"),("matched-scoref","matched-jumpf"),
+                          ("matched-scoref","matched-jumpw")])
         pairs.extend([("density-"+a,"density-"+b) for a,b in
                       [("shared","jump"),("last","jump"),("mean","jump"),("particles","jump"),
                        ("mean","last"),("particles","last"),("particles","mean")]])
@@ -145,7 +152,10 @@ def summarize_pairs(root,ids):
             if a.startswith("density-"):
                 keys+=("late_all_psnr","lag1_psnr","late_lag1_psnr","late_lag1_ssim",
                        "late_lag1_unobserved_mae","now_joint_mae","late_joint_mae","late_tail_psnr")
-            if a.startswith("dual-"):
+            if a.startswith("matched-"):
+                keys+=("cold_psnr","first8_psnr","worst8_psnr","late_worst8_psnr","warm_psnr",
+                       "late_lag1_ssim","late_lag1_unobserved_mae","lag1_ssim","lag1_unobserved_mae")
+            if a.startswith(("dual-","matched-")):
                 keys+=("lag1_psnr","late_lag1_psnr","late_all_psnr","late_all_ssim",
                        "late_all_unobserved_mae","late_all_temporal_mae","late_tail_psnr")
             if a.startswith("multi-"):keys+=("d1_mae","d23_mae","d4_mae","depth0_mae","depth1_mae","depth2_mae")
@@ -159,7 +169,7 @@ def summarize_pairs(root,ids):
                 u,v,x,y=[values(groups[k],metric) for k in keys]
                 emit(a,b,metric,(u+v)/2,(x+y)/2)
         for arm,g in groups.items():
-            if arm.startswith("dual-"):
+            if arm.startswith(("dual-","matched-")):
                 emit(arm,"carry","prediction_mse",values(g,"prediction_mse"),values(g,"carry_mse"))
                 emit(arm,"carry","prediction_measured_mse",values(g,"prediction_measured_mse"),values(g,"carry_measured_mse"))
                 emit(arm,"now","late_lag1_psnr",values(g,"late_lag1_psnr"),values(g,"lag1_psnr"))
