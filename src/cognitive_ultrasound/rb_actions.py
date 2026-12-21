@@ -14,7 +14,7 @@ SETS=("score","balanced","aged","jump","reverse","cycle")
 CHANNELS=12
 
 
-def proposals(net,head,z,age,past,t):
+def proposals(net,head,z,age,past,t,phases=None):
     """No observation of t. Candidate 0 is always the original frozen score."""
     ref=head.plan(net,z)[0]
     s=net.scores(packed(net,z)).clamp_min(1e-9)
@@ -25,7 +25,7 @@ def proposals(net,head,z,age,past,t):
             b.reshape(len(b),14,8).argmax(2)+8*torch.arange(14,device=b.device),True)
     old=age.clamp_max(16)/16
     plans=[ref,blocks(log),blocks(log+2*old)]
-    plans.extend(periodic(k,t,z.device).expand_as(ref) for k in SETS[3:])
+    plans.extend((periodic(k,t,z.device) if phases is None else phases[k]).expand_as(ref) for k in SETS[3:])
     masks=torch.stack(plans,1)
     theta=torch.linspace(-1,1,112,device=z.device)[None].expand_as(age)
     prev=[past[-j].float() if len(past)>=j else torch.zeros_like(age) for j in (1,2,3)]

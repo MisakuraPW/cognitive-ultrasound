@@ -36,6 +36,7 @@ class Legacy(nn.Module):
     def __init__(self,net,head=None):
         super().__init__()
         self.net,self.head=net,head
+        if net.arm=="bwmem":self.mode="w"
         self.instant=isinstance(head,Lag) and not head.lag
         self.supports_delay=head is not None and not self.instant
         self.register_buffer("depth",depth_grid("cpu"),persistent=False)

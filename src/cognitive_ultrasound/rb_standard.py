@@ -11,9 +11,12 @@ from .rb_feedback import Feedback
 from .rb_legacy import Legacy,Multi,Lag
 from .rb_test import LOCKED
 from .rb_online import WEIGHTS
+from .rb_policy_time import PolicyStream,POLICIES
+from .rb_rank import Rank
+from .rb_cold import Analytic
 from .rb_testbank import evaluate
 
-REGISTRY={}
+REGISTRY=dict(POLICIES)
 for seed,ids in [(811,[2027013,2027014,2027055,2027065,2027067,2027070,2027072]),
                  (2718,[2027016,2027017,2027064,2027066,2027069,2027071,2027073])]:
     REGISTRY["read"+str(seed)]=[(a,seed,j) for a,j in zip("b1 bs b2 b2i b2d b2u bset".split(),ids)]
@@ -84,6 +87,11 @@ def case(api,x,n,i,ref,modes,eager=None):
         mask,y,u,dt,wall=samples(api,x,n,mode=="late")
         if ref is not None and (int(ref["case"])!=i or len(x)!=int(ref["frames"]) or
                raw(mask)!=ref["mask"]):raise ValueError(("archived trajectory",i))
+        cfg=getattr(api,"cfg",{})
+        if "bits" in cfg:
+            receipt=read_json(cfg["bits"]/f"{i:03}.json")
+            if np.packbits(mask,axis=1).tobytes().hex()!=receipt["bits"][api.r]:
+                raise ValueError(("prior policy changed",api.r,i))
         if previous is not None and (not np.array_equal(previous[0],mask) or
                 not torch.equal(previous[1],y)):raise ValueError("feedback")
         previous=mask,y
@@ -91,6 +99,10 @@ def case(api,x,n,i,ref,modes,eager=None):
         if getattr(api.reader,"instant",False):
             display[-1]=api.s.raw[0].cpu().numpy()
         metrics=evaluate(truth,display,mask,display[0])
+        if "quality" in cfg:
+            prior=cfg["quality"][i]
+            if int(prior["case"])!=i or prior["mask"]!=raw(mask[0]) or abs(
+                    metrics["all_psnr"]-float(prior["all_psnr"]))>1e-5:raise ValueError("cold replay")
         times[mode]=dict(dt=dt.tolist(),wall=wall)
         rows.append(dict(case=i,mode=mode,wait_frames=int(u is not None),mask=raw(mask),wall_s=wall,
                          cold_ms=dt[0,1],first_warm_ms=dt[1,1],decision_ms=dt[2:,0].mean(),
@@ -119,7 +131,59 @@ def aggregate(cases,modes,adaptive,identity):
     return rows,summary,report
 
 
+def policy(root,group,item,d):
+    a,s,j=item
+    noflow=a=="jump_self"
+    cfg=dict(group=group,rule=a)
+    models,hashes=frozen(root,"jumpw" if noflow else "spreadf" if group=="cover" and
+                          a in ("update","spread","mixed") else "scoref",d)
+    if models and len(models)==4:
+        cfg["coef"]=models[3]
+        models=models[:3]
+    if noflow:
+        reader=Reader("bwmem")
+        refs=[attach(root,2017789,reader,LOCKED["bwmem",811][1])]
+        reader=Legacy(reader)
+    else:
+        net=Reader("bfmem")
+        refs=[attach(root,2017792,net,WEIGHTS["reader.pt"])]
+        head=None
+        if group!="cold":
+            head=Feedback("plain")
+            refs.append(attach(root,2029460,head))
+        reader=Legacy(net,head)
+    if a in ("belief","geom"):
+        rank=Rank(a)
+        refs.append(attach(root,j,rank))
+        cfg["rank"]=rank.to(d).eval().requires_grad_(False)
+    if group in ("density","gaps","ages","cover","cold"):
+        src,=root.glob(PREFIX+"*-"+str(j))
+        hashes["policy_archive"]=archive(src)
+        if group=="cold":
+            p=src/"statistics.npz"
+            hashes["fit"]=sha256(p)
+            if hashes["fit"]!="34bf0cc002e9f055c260de24d0ba22c8dd0d894758255b230c2d279fa2ce58c6":
+                raise ValueError("analytic fit")
+            with np.load(p,allow_pickle=False) as fit:cfg["analytic"]=Analytic((fit["mu"],fit["cov"]),d)
+            with (src/"test.csv").open(encoding="utf-8-sig") as f:
+                cfg["quality"]=[r for r in csv.DictReader(f) if r["mode"]=="grid" and r["method"]==a]
+        if group in ("ages","gaps","cover"):
+            cfg["bits"]=src/"test"
+            if group!="cover":
+                sel=read_json(src/"selected.json")
+                if sel["signature"]!=digest(read_json(src/"model_run.json")):raise ValueError("dev choice")
+                if group=="ages":cfg["strength"]=hashes["strength"]=sel["params"][a]
+                else:cfg["beta"]=hashes["beta"]=0. if a=="local8" else sel["beta"]
+        if group=="density":
+            weights=read_json(src/"static.json")
+            if weights["lock"]!=digest(read_json(src/"model_run.json")):raise ValueError("static")
+            cfg["static"]=torch.tensor([weights["weights"]],device=d,dtype=torch.float32)
+    reader.to(d).eval().requires_grad_(False)
+    return PolicyStream,(cfg,models,reader,d),hashes,refs,False
+
+
 def build(root,group,item,d):
+    if group in POLICIES:return policy(root,group,item,d)
     a,s,j=item
     models,hashes=frozen(root,"scoref",d)
     reader,source=reader_for(root,group,a,s,j)
@@ -159,7 +223,7 @@ def run(out,group,item,names,refs,data,d):
         if v["sig"]!=sig:raise ValueError("case lock")
         cases.append(v)
         if i<2 or (i+1)%50==0:print("STANDARD",group,a,s,i+1,round(tick(d)-t,1),flush=True)
-    rows,summary,report=aggregate(cases,modes,api.adaptive,dict(group=group,arm=a,seed=s,source=j,
+    rows,summary,report=aggregate(cases,modes,(9,8) if group=="density" and a!="jump" else api.adaptive,dict(group=group,arm=a,seed=s,source=j,
         device=torch.cuda.get_device_name(),precision="FP32",protocol="sparse-stream-v1",cold_cache=False,
         **setup))
     table(folder/"summary.csv",summary)

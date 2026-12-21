@@ -97,6 +97,12 @@ class OnlineDual:
         self.sweep=None
         if self.adaptive:self.sweep=Sweep("spread" if self.arm=="spreadf" else "last",self.coef,self.d)
 
+    def _initial(self):
+        return self.flow.draw(self.y,self.mask,self.cold,"flow")
+
+    def _schedule(self):
+        return self.column%8==3*self.t%8
+
     @torch.no_grad()
     def plan(self):
         if self.t is None or self.pending is not None:raise RuntimeError("reset or consume first")
@@ -107,7 +113,7 @@ class OnlineDual:
                 self.select.replay()
                 m=self.proposal
             else:m=self._select()
-        else:m=self.column%8==3*self.t%8
+        else:m=self._schedule()
         self.mask.copy_(m)
         self.pending=self.mask[0].cpu().nonzero().flatten()
         if len(self.pending)!=14:raise ValueError("budget")
@@ -126,7 +132,7 @@ class OnlineDual:
             self.age.copy_(torch.where(self.mask,0.,self.age+1))
         u=None
         if self.t==0:
-            if self.fm:self.z.copy_(self.flow.draw(self.y,self.mask,self.cold,"flow"))
+            if self.fm:self.z.copy_(self._initial())
             s=self.reader(self.y,self.mask,self.z,None,False)[0]
             for dst,src in zip(self.s,s):dst.copy_(src)
         else:

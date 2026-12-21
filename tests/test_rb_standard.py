@@ -3,6 +3,7 @@ import torch
 import numpy as np
 from cognitive_ultrasound.rb_standard import (OnlineDual,Legacy,Lag,Feedback,Multi,Reader,Dual,
     case,samples,modes_for,configure,raw,REGISTRY,aggregate)
+from cognitive_ultrasound.rb_policy_time import POLICIES,PolicyStream
 from cognitive_ultrasound.rb_matched import ColdFlow,StudentFlow,Strategy,stream
 from cognitive_ultrasound.rb_choose import depth_grid,input_step,sequence
 
@@ -40,6 +41,45 @@ def test_adapter(variant):
 
 
 def test_registry():
-    jobs=[j for items in REGISTRY.values() for a,s,j in items]
+    jobs=[j for key,items in REGISTRY.items() if key not in POLICIES for a,s,j in items]
     assert len(set(jobs))==len(jobs)==44
     assert 2017792 not in jobs and 2027094 not in jobs
+
+
+@pytest.mark.parametrize("group,a",[(k,r) for k,items in POLICIES.items() for r,_,_ in items])
+@torch.no_grad()
+def test_policy(group,a):
+    from cognitive_ultrasound.rb_rank import Rank
+    from cognitive_ultrasound.rb_cold import Analytic
+    from cognitive_ultrasound.rb_cover import validate
+    from cognitive_ultrasound.rb_age import plan
+    from cognitive_ultrasound.predict_core import packed
+    d=configure(True,2)
+    x=torch.rand(10,112,112)*2-1
+    models=ColdFlow().eval(),StudentFlow("a-large",stable=True).eval(),Strategy("score").eval()
+    cfg=dict(group=group,rule=a,strength=.5,beta=0. if a=="local8" else 2.,static=torch.ones(1,112),
+             coef=dict(coefficients=(torch.randn(35,4,2)*.1).tolist()))
+    if group=="cold":cfg["analytic"]=Analytic((torch.zeros(8,112),torch.eye(112).expand(8,112,112)),d)
+    if a in ("belief","geom"):cfg["rank"]=Rank(a).eval()
+    reader=Legacy(Reader("bfmem"),Feedback("plain")).eval()
+    if a=="jump_self":models,reader=None,Legacy(Reader("bwmem")).eval()
+    api=PolicyStream(cfg,models,reader,d,False)
+    api.reset("id",True)
+    history=[]
+    for t in range(10):
+        ix=api.plan()
+        if t and api.rank:
+            other=cfg["rank"].decide(api.net,api.head,api.z,api.age,history,t)[0]
+            assert torch.equal(api.mask,other)
+        if t and group=="ages":
+            b,w=api.head.selector(api.z,api.net.scores(packed(api.net,api.z)))
+            assert torch.equal(api.mask,plan(b,w,api.age,a,.5)[0])
+        history.append(api.mask.clone())
+        y,u=api.receive(ix,x[t,:,ix].T)
+        assert torch.equal(y[:,ix],x[t,:,ix])
+        assert (u is not None)==(t>=2 and a!="jump_self")
+    masks=torch.cat(history)
+    assert torch.all(masks.sum(1)==14)
+    if group=="cover":validate(masks.numpy(),a)
+    m,_,_,_,_=samples(api,x,"id",False)
+    np.testing.assert_array_equal(m,masks.numpy())

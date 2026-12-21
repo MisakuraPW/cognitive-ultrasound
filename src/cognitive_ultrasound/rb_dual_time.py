@@ -104,7 +104,8 @@ def summarize(cases,adaptive,modes=("now","late")):
         add("update_read_ms",steady[:,1]-steady[:,0])
         add("wall_s",wall)
         if adaptive:
-            reorganize=np.concatenate([t[8::16] for t in dt])
+            first,step=adaptive if isinstance(adaptive,tuple) else (8,16)
+            reorganize=np.concatenate([t[first::step] for t in dt])
             add("reorder_decision_ms",reorganize[:,0])
             add("reorder_total_ms",reorganize[:,1])
     return rows

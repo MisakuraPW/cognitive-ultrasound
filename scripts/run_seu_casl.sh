@@ -36,6 +36,17 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        # Limit independent replay groups to two chains without reserving a GPU.
+        if [[ $task == flow-student-belief-rb-std-* && -n ${RB_STD_AFTER:-} ]]; then
+            [[ $RB_STD_AFTER =~ ^[1-9][0-9]*$ ]] || exit 2
+            row=$(sacct -X -u "$(id -un)" -j "$RB_STD_AFTER" -nP --format=JobIDRaw,JobName%72,State)
+            [[ $row == "$RB_STD_AFTER|casl-flow-student-belief-rb-std-"* ]] || exit 2
+            case "${row##*|}" in
+                PENDING|RUNNING|CONFIGURING|COMPLETING) dependency=(--dependency="afterany:$RB_STD_AFTER") ;;
+                COMPLETED|FAILED|TIMEOUT|CANCELLED*) ;;
+                *) echo "Cannot verify pacing job $row" >&2; exit 2 ;;
+            esac
+        fi
         if [[ $task =~ ^flow-student-belief-rb-rt-(scoref|localf|jumpw|jumpf|lastw|lastf|spreadf)-([1-9][0-9]*)$ ]]; then
             arm=${BASH_REMATCH[1]}
             id=${BASH_REMATCH[2]}
@@ -230,7 +241,7 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine)$ ]]; then
+            if [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine|classic|density|cover|ages|gaps|cold)$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"
             elif [[ $task == flow-student-belief-rb-rt-* && -n ${parent:-} ]]; then
                 :
