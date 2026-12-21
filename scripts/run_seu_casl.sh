@@ -230,7 +230,9 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task == flow-student-belief-rb-rt-* && -n ${parent:-} ]]; then
+            if [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine)$ ]]; then
+                test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"
+            elif [[ $task == flow-student-belief-rb-rt-* && -n ${parent:-} ]]; then
                 :
             elif [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf|localf|spreadf)$ ]]; then
                 # Independent cold start. No teacher archive or FM weights for jumpw.
@@ -322,7 +324,7 @@ case ${1:-help} in
                 wall=12:00:00
                 cards=1
                 if [[ $task == flow-student-belief-rb-rt-* ]]; then wall=03:00:00; fi
-                if [[ $task == flow-student-belief-rb-matched-* || $task == flow-student-belief-rb-blind ]]; then wall=07:00:00; fi
+                if [[ $task == flow-student-belief-rb-matched-* || $task == flow-student-belief-rb-std-* || $task == flow-student-belief-rb-blind ]]; then wall=07:00:00; fi
                 if [[ $task == flow-student-belief-fusion-* ]]; then wall=03:00:00; fi
                 if [[ $task == flow-student-belief-adapt-* || $task == flow-student-belief-decision || $task == flow-student-belief-local-correct ]]; then wall=03:00:00; fi
                 if [[ $task == flow-student-belief-fusion-final ]]; then wall=12:00:00; fi

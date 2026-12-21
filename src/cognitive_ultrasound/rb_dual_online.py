@@ -21,7 +21,7 @@ class OnlineDual:
         self.arm,self.reader,self.d,self.graph=arm,reader,device,graph
         self.fm=arm.endswith("f")
         if (arm not in ARMS or self.fm!=(models is not None) or
-            reader.mode!=("predict" if self.fm else "w") or reader.training):
+            reader.mode not in (("predict","carry","w") if self.fm else ("w",)) or reader.training):
             raise ValueError("model contract")
         if self.fm:
             self.flow,self.net,self.head=models[:3]
@@ -36,7 +36,7 @@ class OnlineDual:
         self.z=torch.zeros(1,4,56,112,device=device) if self.fm else None
         if self.fm:self.eps=torch.zeros_like(packed(self.net,self.z))
         state=reader(self.y,self.mask,self.z,None,False)[0]
-        self.s=State(*(v.clone() for v in state))
+        self.s=type(state)(*(v.clone() for v in state))
         self.t=None
         self.capture_s=0.
         if graph:self._capture()

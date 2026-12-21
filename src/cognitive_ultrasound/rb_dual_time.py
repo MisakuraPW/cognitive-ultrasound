@@ -85,9 +85,9 @@ def check(api,x,name,models,old,i):
     return dict(rows=summary,times=times)
 
 
-def summarize(cases,adaptive):
+def summarize(cases,adaptive,modes=("now","late")):
     rows=[]
-    for mode in ("now","late"):
+    for mode in modes:
         times=[c["times"][mode] for c in cases]
         dt=[np.array(t["dt"]) for t in times]
         wall=np.array([t["wall"] for t in times])
