@@ -2,15 +2,12 @@
 import sys
 from pathlib import Path
 import numpy as np
-import torch
 from .recon_bank import (item,bank,sha256,bind,digest,read_json,atomic_json,WEIGHT,SHA,
                          fetch,commit_array,acquire,windows)
 from .rb_tail import extend
 from .rb_confirm import PREFIX,CACHE,EXTRA,plan
-from .rb_long import checked
+from .recon_bank import checked
 from .fusion_eval import locked,SCORE,fingerprint
-from .predict_run import source,configure,environment,StudentFlow,load
-from .hset_train import Strategy
 from .hybrid_contract import truth
 
 
@@ -68,8 +65,15 @@ def record(parent,prior,meta,idx,data,part,i):
         return combine(x,prefix(prior,part,i),a["z"],a["mask"])
 
 
-@torch.no_grad()
 def main(out,data):
+    import torch
+    with torch.no_grad():return build(out,data)
+
+
+def build(out,data):
+    import torch
+    from .predict_run import source,configure,environment,StudentFlow,load
+    from .hset_train import Strategy
     prior,names,teacher,base,v,seal,rec=inputs(out,data)
     score=out.parent/SCORE/"selected.pt"
     if sha256(score)!=SHA or sha256(base/"selected.pt")!=WEIGHT:raise ValueError("weights")

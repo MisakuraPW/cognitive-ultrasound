@@ -86,6 +86,10 @@ if [[ $task =~ ^flow-student-belief-rb-mem-(bwmem|bmum|bupmem|bfmem)-(811|2718)$
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_memory "$out" "$data" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 fi
 
+if [[ $task == flow-student-belief-rb-live ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_live "$out" "$data"
+fi
+
 if [[ $task == flow-student-belief-rb-membank ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_fullbank "$out" "$data"
 fi

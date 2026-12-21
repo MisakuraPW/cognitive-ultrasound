@@ -12,7 +12,7 @@ from .recon_bank import item, sha256, bind, digest, read_json, atomic_json, WEIG
 from .rb_fullbank import inputs, record
 from .rb_confirm import PREFIX
 from .rb_long import TAIL, joined, checked
-from .rb_metrics import measure_frames, summarize
+from .rb_metrics import sections
 
 BANK=2017729
 ARMS=("bwmem","bmum","bupmem","bfmem")
@@ -167,24 +167,6 @@ def fit(out,net,lock,device,raw,dev):
     atomic_json(out/"selected.json",dict(file=best.name,sha=sha256(best),signature=sig,
         epoch=stats["epoch"],best=stats["best"],start=stats["start"],updates=stats["done"]*512,
         stop="patience" if stats["bad"]>=WAIT else "budget",plans=stats["plans"]))
-
-
-def sections(x,y,m,z,dt):
-    # State is carried for the whole video. Segment boundaries are metric slices only.
-    q=measure_frames(x,y,m)
-    n=len(x)
-    rows=[]
-    for group,left,right in (("full",1,n),("head",1,min(n,64)),("post64",64,n),
-                             ("last16",max(1,n-16),n)):
-        if right<=left:continue
-        sl=slice(left-1,right)
-        values=summarize(x[sl],y[sl],m[sl],z[sl],q[left-1:right-1])
-        steady=dt[max(left,2):right]
-        rows.append(dict(segment=group,first=left,last=right-1,warm=right-left,
-                         **values,readout_s=dt[left:right].sum(),
-                         steady_ms=1000*steady.mean() if len(steady) else None,
-                         p95_ms=1000*np.quantile(steady,.95) if len(steady) else None))
-    return rows
 
 
 def main(out,data,arm,seed):

@@ -8,7 +8,7 @@ import torch
 from .rb_train import (SEED,BATCH,CLIP,Reader,fit,data_for,infer,configure,load,environment,
                        atomic_json,read_json,table,bank,item,sha256,digest,bind,report_bundle,metrics)
 from .rb_confirm import PREFIX,CACHE,EXTRA,clocks,plan,expansion,SHA,WEIGHT
-from .recon_bank import windows
+from .recon_bank import windows,checked
 
 TAIL=2016847
 ARMS=("b1","b2","b2i","b2d","b2u","bwmem","bfmem")
@@ -24,14 +24,6 @@ def joined(a,b):
     np.testing.assert_array_equal(v["y"][:24],a["y"])
     windows(v["y"],v["mask"])
     return v
-
-
-def checked(p):
-    meta=read_json(p/"model_run.json")
-    idx=read_json(p/"index.json")
-    rec=read_json(p/"complete.json")
-    if rec!=dict(lock=digest(meta),index=digest(idx)):raise ValueError("archive")
-    return meta,idx,rec
 
 
 def main(out,arm):

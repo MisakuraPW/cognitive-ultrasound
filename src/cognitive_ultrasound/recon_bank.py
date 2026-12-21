@@ -92,6 +92,14 @@ def bank(out,job):
     return parent,lock,index,seal
 
 
+def checked(p):
+    meta=read_json(p/"model_run.json")
+    idx=read_json(p/"index.json")
+    rec=read_json(p/"complete.json")
+    if rec!=dict(lock=digest(meta),index=digest(idx)):raise ValueError("archive")
+    return meta,idx,rec
+
+
 def item(parent,index,part,i):
     rec=index[part][i]
     path=parent/part/f"{i:04}.npz"
