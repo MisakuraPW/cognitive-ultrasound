@@ -116,6 +116,9 @@ fi
 if [[ $task == flow-student-belief-rb-cold-flow ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_coldflow "$out" "$data"
 fi
+if [[ $task =~ ^flow-student-belief-rb-extend-(bwmem|bfmem)-(811|2718)$ ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_extend "$out" "$data" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+fi
 if [[ $task == flow-student-belief-rb-testbank ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_testbank "$out" "$data"
 fi
