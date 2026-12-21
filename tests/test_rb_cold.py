@@ -35,3 +35,16 @@ def test_cold():
     p,q,_=serial(nets,init,"gauss","same","anonymous",x,m,d)
     np.testing.assert_array_equal(p[:2],a[:2])
     np.testing.assert_array_equal(q[:3],b[:3])
+
+def test_flow():
+    from cognitive_ultrasound.rb_coldflow import ColdFlow
+    d,x,m=fixture()
+    model=ColdFlow()
+    g=lambda:torch.Generator().manual_seed(811)
+    loss=model.loss(x,g())
+    loss.backward()
+    assert torch.isfinite(loss)
+    z=model.draw(x[:1],m,g(),"flow")
+    torch.testing.assert_close(z,model.draw(x[:1]*m[:,None],m,g(),"flow"))
+    torch.testing.assert_close(z*m[:,None,None],sparse_pair(x[:1],m)[:,None].expand_as(z))
+    assert z.std(1).mean()>0 and torch.isfinite(z).all()

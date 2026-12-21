@@ -113,6 +113,9 @@ fi
 if [[ $task == flow-student-belief-rb-cold-analytic ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_start "$out" "$data"
 fi
+if [[ $task == flow-student-belief-rb-cold-flow ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_coldflow "$out" "$data"
+fi
 if [[ $task == flow-student-belief-rb-testbank ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_testbank "$out" "$data"
 fi
