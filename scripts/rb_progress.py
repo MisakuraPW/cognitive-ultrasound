@@ -122,6 +122,7 @@ def summarize_pairs(root,ids):
                 ("bset","bs"),("bs","b1"),("bwmem","b1"),("bfmem","bs"),("bfmem","bwmem"),
                 ("bmum","bwmem"),("bupmem","bmum"),("bfmem","bupmem"),
                 ("multi-fm","multi-w"),("multi-hist","multi-fm"),("multi-corr","multi-hist"),
+                ("dual-predict","dual-carry"),("dual-predict","dual-w"),
                 ("multi-corr","multi-w"),("multi-corr","bfmem"),
                 ("extend-bfmem","extend-bwmem"),("extend-bfmem","bfmem"),("extend-bwmem","bwmem")]
         for arm in sorted(groups):
@@ -137,6 +138,9 @@ def summarize_pairs(root,ids):
             lag=a.startswith(("lag","feedback"))
             keys=main+(("lag1_psnr","lag1_ssim","lag1_unobserved_mae","lag1_temporal_mae") if lag else ())
             if a.endswith(("-same","-grid")):keys+=("warm8_psnr","first_psnr","warm_psnr")
+            if a.startswith("dual-"):
+                keys+=("lag1_psnr","late_lag1_psnr","late_all_psnr","late_all_ssim",
+                       "late_all_unobserved_mae","late_all_temporal_mae","late_tail_psnr")
             if a.startswith("multi-"):keys+=("d1_mae","d23_mae","d4_mae","depth0_mae","depth1_mae","depth2_mae")
             for key in keys:
                 if not all(r.get(key) for g in (groups[a],groups[b]) for r in g):continue
@@ -144,10 +148,14 @@ def summarize_pairs(root,ids):
         for a,b in shared:
             keys=[k+"-"+seed for k in (a,b) for seed in ("811","2718")]
             if not all(k in groups for k in keys):continue
-            for metric in main:
+            for metric in main+(("late_lag1_psnr","late_all_psnr") if a.startswith("dual-") else ()):
                 u,v,x,y=[values(groups[k],metric) for k in keys]
                 emit(a,b,metric,(u+v)/2,(x+y)/2)
         for arm,g in groups.items():
+            if arm.startswith("dual-"):
+                emit(arm,"carry","prediction_mse",values(g,"prediction_mse"),values(g,"carry_mse"))
+                emit(arm,"carry","prediction_measured_mse",values(g,"prediction_measured_mse"),values(g,"carry_measured_mse"))
+                emit(arm,"now","late_lag1_psnr",values(g,"late_lag1_psnr"),values(g,"lag1_psnr"))
             if arm.startswith("feedback-"):
                 for key in ("0","1","2","34","5"):
                     count=values(g,"n"+key)
