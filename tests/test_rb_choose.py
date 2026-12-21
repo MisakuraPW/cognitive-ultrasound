@@ -31,3 +31,15 @@ def test_phases():
         if rule=="fixed":assert coverage(m)["gap"]==7
         assert np.isfinite(p).all()
     assert replay(nets[2],a,d).shape==a["label"].shape
+
+def test_fanout():
+    from cognitive_ultrasound.rb_actions import labels
+    nets,a,d=trial()
+    b=labels(nets,a,"anon",d,3)
+    assert b["features"].shape==(5,12,112)
+    assert (b["gain"][:,0]==0).all()
+    x=a["label"].copy()
+    x[1:]+=.3
+    c=labels(nets,dict(a,label=x),"anon",d,3)
+    for k in ("masks","features"):np.testing.assert_array_equal(b[k][0],c[k][0])
+    assert np.max(abs(b["gain"][0]-c["gain"][0]))>0
