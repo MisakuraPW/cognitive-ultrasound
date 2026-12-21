@@ -43,3 +43,20 @@ def test_fanout():
     c=labels(nets,dict(a,label=x),"anon",d,3)
     for k in ("masks","features"):np.testing.assert_array_equal(b[k][0],c[k][0])
     assert np.max(abs(b["gain"][0]-c["gain"][0]))>0
+
+def test_rank():
+    from cognitive_ultrasound.rb_rank import Rank
+    nets,a,d=trial()
+    for arm in ("geom","belief"):
+        q=Rank(arm)
+        y,m,r=run(nets,a,"anon",arm,d,q)
+        assert np.isfinite(y).all() and (m.sum(1)==14).all()
+        assert abs(sum(v for k,v in r.items() if k.startswith("fraction"))-1)<1e-6
+        f=torch.randn(3,12,112)
+        masks=torch.rand(3,6,112)>.8
+        pred=q(f,masks)
+        assert (pred[:,0]==0).all()
+        pred.square().mean().backward()
+        if arm=="geom":
+            f[:,5:]+=45
+            torch.testing.assert_close(q(f,masks),pred)

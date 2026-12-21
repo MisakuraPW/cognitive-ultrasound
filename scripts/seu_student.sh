@@ -107,6 +107,9 @@ fi
 if [[ $task == flow-student-belief-rb-choose-labels ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_actions "$out" "$data"
 fi
+if [[ $task =~ ^flow-student-belief-rb-choose-(geom|belief)-([1-9][0-9]*)$ ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_rank "$out" "$data" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+fi
 if [[ $task == flow-student-belief-rb-testbank ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_testbank "$out" "$data"
 fi
