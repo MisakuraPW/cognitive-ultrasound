@@ -77,9 +77,9 @@ def check(api,x,name,models,old,i):
         mode="late" if delay else "now"
         times[mode]=dict(dt=dt.tolist(),wall=wall)
         tag="late_" if delay else ""
-        fields={k:float(old[tag+k]) for k in ("all_psnr","all_ssim","all_unobserved_mae",
+        fields={k:float(old[tag+k]) for k in ("all_psnr","all_ssim","all_mae","all_unobserved_mae",
                         "all_temporal_mae","warm_psnr","lag1_psnr","tail_psnr")}
-        summary.append(dict(mode=mode,case=i,frames=len(x),mask=raw(m),lines=14,projection=0,
+        summary.append(dict(mode=mode,wait_frames=int(delay),case=i,frames=len(x),mask=raw(m),lines=14,projection=0,
             wall_s=wall,cold_ms=dt[0,1],first_warm_ms=dt[1,1],steady_ms=dt[2:,1].mean(),
             decision_ms=dt[2:,0].mean(),**fields,**results))
     return dict(rows=summary,times=times)
@@ -95,7 +95,7 @@ def summarize(cases,adaptive):
         n=sum(map(len,dt))
         if any(len(t)<3 for t in dt) or not np.isfinite(steady).all():raise ValueError("timing")
         def add(key,v):
-            rows.append(dict(mode=mode,metric=key,n=len(v),mean=np.mean(v),p50=np.median(v),
+            rows.append(dict(mode=mode,wait_frames=int(mode=="late"),metric=key,n=len(v),mean=np.mean(v),p50=np.median(v),
                 p95=np.quantile(v,.95),p99=np.quantile(v,.99),maximum=np.max(v),fps=n/wall.sum()))
         add("cold_ms",[t[0,1] for t in dt])
         add("first_warm_ms",[t[1,1] for t in dt])
@@ -138,6 +138,10 @@ def main(out,data,arm,parent):
     lock=dict(revision=(out/"revision.txt").read_text().strip(),source_revision=cfg["revision"],
         arm=arm,storage="resident GPU samples and owned images; host mask and sorted indices",
         timing="separate graph passes, synchronized plan and end; no disk/display/physical scan",
+        device=torch.cuda.get_device_name(),protocol="sparse-stream-v1",cold_cache=False,
+        cold="reset through first image including phase 0 scan and actual initialization",
+        wait_frames={"now":0,"late":1},boundaries="immediate first and last",
+        unavailable=["physical scan time","display refresh","host display copy"],
         source=parent,archive=archive_sha,weights=hashes,epoch=sel["epoch"],reader=sel["sha"],
         test=digest(names),precision="FP32",reorder="t=8+16j for last and spread")
     bind(out,lock)
@@ -162,9 +166,10 @@ def main(out,data,arm,parent):
     summary=summarize(cases,api.adaptive)
     table(out/"cases.csv",rows)
     table(out/"summary.csv",summary)
-    fields=("all_psnr","all_ssim","all_unobserved_mae","all_temporal_mae","lag1_psnr","tail_psnr")
+    fields=("all_psnr","all_ssim","all_mae","all_unobserved_mae","all_temporal_mae","lag1_psnr","tail_psnr")
     quality={mode:{k:np.mean([r[k] for r in rows if r["mode"]==mode]) for k in fields} for mode in ("now","late")}
     atomic_json(out/"run.json",dict(quality=quality,wall_s=tick(d)-start,matches=len(cases),
+        device=torch.cuda.get_device_name(),precision="FP32",wait_frames={"now":0,"late":1},
         peak_bytes=torch.cuda.max_memory_allocated(),exact=sum(max(r.get(k,0) for k in
            ("h","z","mu","image","late"))==0 for r in rows[::2])))
     report_bundle(out,["model_run.json","device.json","run.json","startup.json","cases.csv","summary.csv"])
