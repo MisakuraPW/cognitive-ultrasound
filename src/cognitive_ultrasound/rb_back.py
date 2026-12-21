@@ -30,8 +30,19 @@ def attach(group,live,lsig,i,a,key):
     return meta
 
 
+def canonical(a):
+    # phase3_readout.case and simulator reveal use positive zero for absent pixels.
+    # Multiplication by a boolean leaves negative zero in the reconstructed cache.
+    y=np.where(a["mask"][:,None],a["y"],np.float32(0))
+    np.testing.assert_array_equal(y,a["y"])
+    return y
+
+
 def solve(a,cold,key,i,old,eng,paths,meta):
     audit=dict(case=i,frames=len(a["label"]),mask=raw(a["mask"]))
+    y=canonical(a)
+    audit["normalized_negative_zeros"]=int(np.count_nonzero(np.signbit(y)!=np.signbit(a["y"])))
+    a=dict(a,y=y)
     outputs={}
     for steps in (8,16):
         r=eng[steps].run(cold,a["mask"],a["y"][...,None])

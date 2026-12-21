@@ -22,3 +22,14 @@ def test_alignment():
     z,t=replay(("bf8",step),b,dict(resume_posterior_samples=a[None]),range(1,4))
     assert len(t)==3
     np.testing.assert_array_equal(z[0],a[...,-1])
+
+
+def test_signed_zero_matches_prefix_digest():
+    from cognitive_ultrasound.rb_back import raw,canonical
+    mask=(np.arange(112)[None]%8)==0
+    x=-np.ones((1,112,112),"f")
+    x[0,0,0]=-0.
+    y=x*mask[:,None]
+    expected=np.where(mask[:,None],x,np.float32(0))
+    assert raw(y)!=raw(expected)
+    assert raw(canonical(dict(y=y,mask=mask)))==raw(expected)
