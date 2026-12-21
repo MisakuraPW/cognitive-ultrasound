@@ -94,7 +94,8 @@ def collect(p):
     if old:groups.append(("anchor","bfmem",811,2017792,p,["immediate","lag1"]))
     elif "items" not in cfg:
         inc=cfg["arm"].startswith("inc-")
-        groups.append(("increment" if inc else "matched",cfg["arm"][4:] if inc else cfg["arm"],
+        group="memory" if cfg["arm"] in ("pmem","umem") else "increment" if inc else "matched"
+        groups.append((group,cfg["arm"][4:] if inc else cfg["arm"],
                        811,cfg["source"],p,["now","late"]))
     else:
         for a,s,j in cfg["items"]:

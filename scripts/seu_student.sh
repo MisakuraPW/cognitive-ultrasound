@@ -137,6 +137,9 @@ fi
 if [[ $task =~ ^flow-student-belief-rb-inc-([shmvj])-([1-9][0-9]*)$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_increment "$out" "$data" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 fi
+if [[ $task =~ ^flow-student-belief-rb-(pmem|umem)$ ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_pmem "$out" "$data" "${BASH_REMATCH[1]}"
+fi
 if [[ $task == flow-student-belief-rb-swaps ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_swaps "$out" "$data"
 fi
