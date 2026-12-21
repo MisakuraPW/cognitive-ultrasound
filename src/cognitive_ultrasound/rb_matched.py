@@ -11,6 +11,7 @@ from .rb_testbank import fingerprint
 from .predict_core import packed, process_noise, reveal, generator, tick
 from .hybrid_contract import truth, lock_cohort, ROOT
 from .cross_lock import ORDER
+from .rb_cover import Sweep
 
 
 def cohort():
@@ -25,8 +26,8 @@ def cohort():
 
 
 def frozen(root,arm,d):
-    if arm=="jumpw":return None,{}
-    if arm not in ("jumpf","scoref"):raise ValueError(arm)
+    if arm in ("jumpw","lastw"):return None,{}
+    if arm not in ("jumpf","scoref","lastf"):raise ValueError(arm)
     p=root/(PREFIX+"cold-flow-2027840")
     s=read_json(p/"selected.json")
     if s["sha"]!=WEIGHTS["flow.pt"]:raise ValueError("cold selection")
@@ -53,6 +54,10 @@ def action(t,arm,d,models,z):
 def check(m,arm):
     if m.dtype!=bool or m.shape[1:]!=(112,) or not (m.sum(1)==14).all():raise ValueError("line count")
     n=1 if arm=="scoref" else len(m)
+    if arm.startswith("last"):
+        n=min(8,len(m))
+        k=(len(m)-n)//16
+        if not m[n:n+16*k].reshape(k,16,112).any(1).all():raise ValueError("missed aligned block")
     np.testing.assert_array_equal(m[:n],np.arange(112)%8==(3*np.arange(n)[:,None])%8)
 
 
@@ -60,22 +65,24 @@ def check(m,arm):
 def stream(x,name,arm,models,reader=None,delayed=True):
     """Only the simulator sees x. Training uses the identical acquisition loop, without a reader."""
     d=x.device
-    if (models is None)!=(arm=="jumpw"):raise ValueError("model use")
+    if (models is None)!=(arm in ("jumpw","lastw")):raise ValueError("model use")
     if models is not None:
         flow,net,head=models
         cold=generator(d,name,"blind-start")
         rng=generator(d,name,"online")
         torch.randn(1,2,56,112,device=d,generator=rng)  # exact warm stream offset
+    sweep=Sweep("last",None,d) if arm.startswith("last") else None
     z=s=None
     measurements,masks,states=[],[],[]
     now,late,priors,clock=[],[],[],[]
     start=tick(d)
     for t in range(len(x)):
         t0=tick(d)
-        m=action(t,arm,d,models,z)
+        m=sweep.action(t) if sweep is not None else action(t,arm,d,models,z)
         masks.append(m.cpu())
         ready=tick(d)
         y=reveal(x[t:t+1],m)
+        if sweep is not None:sweep.observe(y,m,None)
         if models is not None:
             if t:z=head.assimilate(net,z,y,m,process_noise(net,packed(net,z),rng),None)
             else:z=flow.draw(y,m,cold,"flow")
@@ -134,13 +141,13 @@ def video(data,part,name,d):
     return torch.as_tensor(x[...,0],device=d)
 
 
-def prior_score(root,part,i,m):
+def prior_trace(root,part,i,m,rule):
     # Optional post-hoc identity check only. Archived masks never feed the stream.
     file=root/(PREFIX+"cover-2032735")/part/f"{i:03}.json"
     if not file.exists():return 0
     receipt=read_json(file)
-    if receipt["bits"]["score"]!=np.packbits(m,axis=1).tobytes().hex():
-        raise ValueError("score vs 2032735")
+    if receipt["bits"][rule]!=np.packbits(m,axis=1).tobytes().hex():
+        raise ValueError(rule+" vs 2032735")
     return 1
 
 
@@ -151,7 +158,7 @@ def main(out,data,arm):
     atomic_json(out/"device.json",environment(d))
     identity,groups=cohort()
     torch.manual_seed(811)
-    net=Dual("w" if arm=="jumpw" else "predict").to(d)
+    net=Dual("w" if arm in ("jumpw","lastw") else "predict").to(d)
     models,weights=frozen(out.parent,arm,d)
     print("MATCHED_START",arm,identity,flush=True)
     sources={part:[fingerprint(data/("val" if part=="dev" else part)/n) for n in names]
@@ -206,7 +213,8 @@ def main(out,data,arm):
             m=np.unpackbits(np.frombuffer(bytes.fromhex(rec["bits"]),np.uint8)).reshape(row["frames"],112).astype(bool)
             if rec["sig"]!=sig or row["case"]!=i or row["mask"]!=raw(m):raise ValueError("resume")
             check(m,arm)
-            if arm=="scoref":checked+=prior_score(out.parent,part,i,m)
+            if arm=="scoref" or arm.startswith("last"):
+                checked+=prior_trace(out.parent,part,i,m,"score" if arm=="scoref" else "last")
             rows.append(row)
             if i<2 or (i+1)%25==0:print("MATCHED",part,i+1,round(perf_counter()-start,1),flush=True)
         if sum(r["frames"] for r in rows)!=total:raise ValueError("frame coverage")

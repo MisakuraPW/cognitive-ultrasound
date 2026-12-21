@@ -40,6 +40,23 @@ class TestMatched(unittest.TestCase):
         loss.backward()
         self.assertEqual(n+k,17)
 
+    def test_last_uses_only_revealed_values(self):
+        x=torch.cat([self.x,self.x,self.x[:3]])
+        x[:,:,:56]*=.05  # known low-gradient half drives a non-uniform sweep
+        self.assertEqual(r.frozen(Path("absent"),"lastw",self.d),(None,{}))
+        a=r.stream(x,"a","lastw",None)
+        b=r.stream(x,"a","lastf",self.nets)
+        hidden=torch.where(a["mask"][:,None],x,-x)
+        c=r.stream(hidden,"b","lastw",None)
+        for k in ("mask","y"):
+            self.assertTrue(torch.equal(a[k],b[k]))
+            self.assertTrue(torch.equal(a[k],c[k]))
+        self.assertTrue(a["mask"][8:40].reshape(2,16,112).any(1).all())
+        self.assertTrue(torch.equal(a["mask"][:8],torch.arange(112)%8==(3*torch.arange(8)[:,None])%8))
+        self.assertFalse(torch.equal(a["mask"][8:16],a["mask"][:8]))
+        future=r.stream(torch.cat([x[:7],-x[7:]]),"b","lastw",None)
+        self.assertTrue(torch.equal(a["mask"][:8],future["mask"][:8]))
+
     def test_causality(self):
         net=r.Dual("predict").eval()
         x=self.x[:7]

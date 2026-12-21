@@ -77,6 +77,7 @@ def summarize_pairs(root,ids):
     for k in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS"):os.environ[k]="1"
     import numpy as np
     tables={}
+    prefixes={}
     hashes={}
     for token in ids:
         d,=root.glob(f"flow-student-belief-rb-*-{int(token)}")
@@ -85,6 +86,14 @@ def summarize_pairs(root,ids):
         if json.loads((d/"model_run.json").read_bytes())["revision"]!=(d/"revision.txt").read_text().strip():
             raise ValueError("revision")
         hashes[token]=receipt["sha256"]
+        if task.startswith("matched-"):
+            with (d/"prefix.csv").open(encoding="utf-8-sig") as f:
+                rows=list(csv.DictReader(f))
+            if [(v["split"],int(v["case"])) for v in rows]!=[(k,i) for k,n in (("train",1024),("dev",100)) for i in range(n)]:
+                raise ValueError("prefix order")
+            key=task[:-1]
+            masks=[(v["frames"],v["mask"],v["y"]) for v in rows]
+            if prefixes.setdefault(key,masks)!=masks:raise ValueError("training trajectory mismatch")
         for filename in ("cases.csv","test.csv","val.csv"):
             if filename not in receipt["members"]:continue
             split="val" if filename=="val.csv" else "test"
@@ -127,12 +136,17 @@ def summarize_pairs(root,ids):
                 ("multi-corr","multi-w"),("multi-corr","bfmem"),
                 ("extend-bfmem","extend-bwmem"),("extend-bfmem","bfmem"),("extend-bwmem","bwmem")]
         if "matched-jumpw" in groups:
-            if set(groups)!={"matched-jumpw","matched-jumpf","matched-scoref"}:
+            if not {"matched-jumpw","matched-jumpf","matched-scoref"}<=set(groups):
                 raise ValueError("incomplete comparison")
             if [r["mask"] for r in groups["matched-jumpw"]]!=[r["mask"] for r in groups["matched-jumpf"]]:
                 raise ValueError("jump trajectory mismatch")
             pairs.extend([("matched-jumpf","matched-jumpw"),("matched-scoref","matched-jumpf"),
                           ("matched-scoref","matched-jumpw")])
+        if "matched-lastw" in groups:
+            if [r["mask"] for r in groups["matched-lastw"]]!=[r["mask"] for r in groups["matched-lastf"]]:
+                raise ValueError("adaptive trajectory mismatch")
+            pairs.extend([("matched-lastf","matched-lastw"),("matched-lastf","matched-jumpf"),
+                          ("matched-lastw","matched-jumpw"),("matched-scoref","matched-lastf")])
         pairs.extend([("density-"+a,"density-"+b) for a,b in
                       [("shared","jump"),("last","jump"),("mean","jump"),("particles","jump"),
                        ("mean","last"),("particles","last"),("particles","mean")]])
