@@ -96,6 +96,11 @@ if [[ $task == delay-recon* ]]; then
         --checkpoint "$PWD/checkpoints/official" --output "$out"
 fi
 
+if [[ $task == flow-student-belief-rb-risk ]]; then
+    printf '%s\n' "$revision" > "$out/revision.txt"
+    export JAX_PLATFORMS=cpu PYTHONNOUSERSITE=1
+    exec env -u LD_LIBRARY_PATH "$root/envs/fast-belief/bin/python" -u -m cognitive_ultrasound.rb_risk "$out" "$data"
+fi
 torch_python=$jax_python
 if [[ $task == bf-* || $task == accel-compare || $task == accel-core-test || $task == sequence-belief* || $task == transfer-* || $task == drift-* || $task == casl-flow-handoff || $task == flow-attribution || ( $task == flow-student-* && $task != *-teacher ) ]]; then
     torch_python=
