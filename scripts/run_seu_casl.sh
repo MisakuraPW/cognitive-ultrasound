@@ -36,6 +36,18 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        if [[ $task =~ ^flow-student-belief-rb-rt-(scoref|localf|jumpw|jumpf|lastw|lastf|spreadf)-([1-9][0-9]*)$ ]]; then
+            arm=${BASH_REMATCH[1]}
+            id=${BASH_REMATCH[2]}
+            parent=flow-student-belief-rb-matched-$arm
+            row=$(sacct -X -u "$(id -un)" -j "$id" -nP --format=JobIDRaw,JobName%72,State)
+            [[ $row == "$id|casl-$parent|"* ]] || exit 2
+            case "${row##*|}" in
+                COMPLETED) test -s "$root/jobs/acceleration/$parent-$id/complete.json" ;;
+                PENDING|RUNNING|CONFIGURING|COMPLETING) dependency=(--dependency="afterok:$id" --kill-on-invalid-dep=yes) ;;
+                *) echo "Matched checkpoint unavailable $row" >&2; exit 2 ;;
+            esac
+        fi
         if [[ $task == flow-student-belief-rb-online ]]; then
             id=2027840
             row=$(sacct -X -u "$(id -un)" -j "$id" -nP --format=JobIDRaw,JobName%72,State)
@@ -218,7 +230,9 @@ case ${1:-help} in
             if [[ $task == flow-student-v2-* ]]; then student_prefix=flow-student-v2; fi
             if [[ $task == flow-student-full-* ]]; then student_prefix=flow-student-full; fi
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
-            if [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf|localf|spreadf)$ ]]; then
+            if [[ $task == flow-student-belief-rb-rt-* && -n ${parent:-} ]]; then
+                :
+            elif [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf|localf|spreadf)$ ]]; then
                 # Independent cold start. No teacher archive or FM weights for jumpw.
                 if [[ $task != *-jumpw && $task != *-lastw ]]; then
                     test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"
@@ -307,6 +321,7 @@ case ${1:-help} in
                 log_dir="$root/jobs/acceleration"
                 wall=12:00:00
                 cards=1
+                if [[ $task == flow-student-belief-rb-rt-* ]]; then wall=03:00:00; fi
                 if [[ $task == flow-student-belief-rb-matched-* || $task == flow-student-belief-rb-blind ]]; then wall=07:00:00; fi
                 if [[ $task == flow-student-belief-fusion-* ]]; then wall=03:00:00; fi
                 if [[ $task == flow-student-belief-adapt-* || $task == flow-student-belief-decision || $task == flow-student-belief-local-correct ]]; then wall=03:00:00; fi

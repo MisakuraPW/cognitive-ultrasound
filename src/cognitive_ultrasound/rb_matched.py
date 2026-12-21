@@ -73,7 +73,7 @@ def check(m,arm):
 
 
 @torch.no_grad()
-def stream(x,name,arm,models,reader=None,delayed=True):
+def stream(x,name,arm,models,reader=None,delayed=True,audit=None):
     """Only the simulator sees x. Training uses the identical acquisition loop, without a reader."""
     d=x.device
     if (models is None)!=(arm in ("jumpw","lastw")):raise ValueError("model use")
@@ -111,6 +111,7 @@ def stream(x,name,arm,models,reader=None,delayed=True):
         if delayed and t>=2:late.append(reader.refine(s,cur,*extra))
         end=tick(d)
         clock.append([ready-t0,got-ready,instant-got,end-instant,instant-t0,end-t0])
+        if audit is not None:audit(z,cur)
         now.append(cur.image)
         priors.append(prior)
         s=cur
