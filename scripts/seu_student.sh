@@ -134,7 +134,7 @@ fi
 if [[ $task =~ ^flow-student-belief-rb-rt-(scoref|localf|jumpw|jumpf|lastw|lastf|spreadf)-([1-9][0-9]*)$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_dual_time "$out" "$data" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 fi
-if [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine|classic|density|cover|ages|gaps|cold)$ ]]; then
+if [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine|classic|density|cover|ages|gaps|cold|direct)$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_standard "$out" "$data" "${BASH_REMATCH[1]}"
 fi
 if [[ $task == flow-student-belief-rb-blind ]]; then

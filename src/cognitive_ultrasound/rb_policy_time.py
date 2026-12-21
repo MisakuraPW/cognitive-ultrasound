@@ -10,6 +10,7 @@ from .rb_dual_online import OnlineDual
 from .fusion_engine import capture_select
 
 POLICIES={
+    "direct":[("particles",4071,1977238),("structured",4071,1977236)],
     "classic":[(r,811,j) for r,j in (("fixed",2027611),("cycle",2027611),("reverse",2027611),
         ("random",2027611),("f0",2027611),("geom",2027757),("belief",2027756),("jump_self",2030100))],
     "density":[(r,811,2031720) for r in ("jump","shared","last","mean","particles")],
@@ -26,7 +27,7 @@ class PolicyStream(OnlineDual):
         self.g,self.r=g,r
         self.rank=r in ("belief","geom")
         super().__init__("jumpw" if models is None else "scoref",models,reader,device,False)
-        self.learned=g in ("ages","gaps","cold") or self.rank or r=="f0"
+        self.learned=g in ("ages","gaps","cold","direct") or self.rank or r=="f0"
         self.graph=graph
         self.adaptive=g=="cover" and r!="jump"
         if self.rank:
@@ -41,6 +42,10 @@ class PolicyStream(OnlineDual):
         return super()._initial()
 
     def _select(self):
+        if self.g=="direct":
+            if self.head.selector.mode!=self.r:raise ValueError("head mismatch")
+            if not self.graph:return self.head.plan(self.net,self.z)[0]
+            return capture_select(*self.head.selector(self.z,None))
         if self.rank:
             f,m=proposals(self.net,self.head,self.z,self.age,self.history,None,self.phases)
             i=self.cfg["rank"](f,m).argmax(1)

@@ -10,7 +10,8 @@ from .rb_live import Reader
 from .rb_feedback import Feedback
 from .rb_legacy import Legacy,Multi,Lag
 from .rb_test import LOCKED
-from .rb_online import WEIGHTS
+from .rb_online import WEIGHTS,Strategy
+from .hset_report import chosen
 from .rb_policy_time import PolicyStream,POLICIES
 from .rb_rank import Rank
 from .rb_cold import Analytic
@@ -135,7 +136,7 @@ def policy(root,group,item,d):
     a,s,j=item
     noflow=a=="jump_self"
     cfg=dict(group=group,rule=a)
-    models,hashes=frozen(root,"jumpw" if noflow else "spreadf" if group=="cover" and
+    models,hashes=frozen(root,"jumpf" if group=="direct" else "jumpw" if noflow else "spreadf" if group=="cover" and
                           a in ("update","spread","mixed") else "scoref",d)
     if models and len(models)==4:
         cfg["coef"]=models[3]
@@ -152,6 +153,22 @@ def policy(root,group,item,d):
             head=Feedback("plain")
             refs.append(attach(root,2029460,head))
         reader=Legacy(net,head)
+    if group=="direct":
+        p=root/f"flow-student-belief-hset-{a}-{j}"
+        sel=chosen(p)
+        cfg0=read_json(p/"model_run.json")
+        rec=read_json(p/"complete.json")
+        expected={1977238:"9f6f1461e6ce3f0cabeeb436481af2960004e4b86d1c1ad4ea3a7ef294c97b7f",
+                  1977236:"a2709bdb26ebe19cc23a45a2b81e148fdfdc7dd9cdede05e5050e3c30ae74bf3"}
+        if (cfg0["arm"]!=a or cfg0["seed"]!=s or cfg0["f0"]!=hashes["f0.pt"]
+            or sel["weights"]!=expected[j] or "score.pt" in hashes
+            or any(sha256(p/k)!=rec["members"][k] for k in ("model_run.json","selected.json"))):
+            raise ValueError("direct policy receipt")
+        head=Strategy(a)
+        head.load_state_dict(load(p/"selected.pt"),strict=True)
+        models=(*models[:2],head.to(d).eval().requires_grad_(False))
+        hashes["selector"]=sel["weights"]
+        refs.append(dict(job=j,sha=sel["weights"],epoch=sel["epoch"],signature=sel["run"]))
     if a in ("belief","geom"):
         rank=Rank(a)
         refs.append(attach(root,j,rank))

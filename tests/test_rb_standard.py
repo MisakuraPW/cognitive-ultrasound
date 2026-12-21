@@ -60,6 +60,10 @@ def test_policy(group,a):
     cfg=dict(group=group,rule=a,strength=.5,beta=0. if a=="local8" else 2.,static=torch.ones(1,112),
              coef=dict(coefficients=(torch.randn(35,4,2)*.1).tolist()))
     if group=="cold":cfg["analytic"]=Analytic((torch.zeros(8,112),torch.eye(112).expand(8,112,112)),d)
+    if group=="direct":
+        models=(*models[:2],Strategy(a).eval())
+        def forbidden(*args):raise AssertionError("direct policies must not call F0 scores")
+        models[1].scores=forbidden
     if a in ("belief","geom"):cfg["rank"]=Rank(a).eval()
     reader=Legacy(Reader("bfmem"),Feedback("plain")).eval()
     if a=="jump_self":models,reader=None,Legacy(Reader("bwmem")).eval()
@@ -68,6 +72,10 @@ def test_policy(group,a):
     history=[]
     for t in range(10):
         ix=api.plan()
+        if t and group=="direct":
+            api.graph=True
+            try:assert torch.equal(api.mask,api._select())
+            finally:api.graph=False
         if t and api.rank:
             other=cfg["rank"].decide(api.net,api.head,api.z,api.age,history,t)[0]
             assert torch.equal(api.mask,other)
