@@ -22,6 +22,14 @@ def inject(image,low,amount,increment,xp):
     return blend(image,anchor,amount,xp)
 
 
+def hint(image,target,arm,xp):
+    if arm=="bf8":
+        # Both full-resolution components, current slot only.
+        newest=image[...,-1]
+        return xp.concatenate((image[...,:2],(newest+.25*(target-newest))[...,None]),axis=-1)
+    return inject(image,target,.25 if arm=="mean8" else 1.,arm=="response8",xp)
+
+
 def project_step(x,clean,y,m,signal,noise,s2,n2,last,xp):
     adjusted=xp.where(m!=0,y,clean)
     eps=(x-signal*adjusted)/xp.maximum(noise,1.e-7)
@@ -40,8 +48,8 @@ def kernel(engine,arm):
     def one(history,y,m,key,low):
         k1,k2=split_seed(key,2)
         eps=keras.random.normal(shape=(1,112,112,3),seed=k1)
-        if arm in ("mean8","response8"):
-            start=inject(history,low,.25 if arm=="mean8" else 1.,arm=="response8",jnp)
+        if arm in ("mean8","response8","bf8"):
+            start=hint(history,low,arm,jnp)
             return warm_solver(model,y[None],eps,500,start[None],450,k2,
                     dict(inference_steps=8,guidance_steps=8),dict(mask=m[None],omega=10))[0]
         base=jnp.ones((1,1,1,1))*model.max_t
@@ -76,7 +84,7 @@ def restore_windows(old,key,src,m,a,y,i):
 def replay(fun,b,cold,keys):
     from .recon_bank import windows
     y,m,_=windows(b["y"],b["mask"])
-    mu=b["z"].mean(1)
+    mu=b["bf"] if fun[0]=="bf8" else b["z"].mean(1)
     history=cold["resume_posterior_samples"][0]
     images=[history[...,-1]]
     dt=[]
