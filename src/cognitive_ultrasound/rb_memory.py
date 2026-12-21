@@ -50,9 +50,9 @@ def verify_updates(net,state,steps):
                 raise ValueError("optimizer moments")
 
 
-def previous(out,net,lock):
+def previous(out,net,lock,starts=OLD):
     arm=net.arm
-    job,state_sha,weight_sha=OLD[arm]
+    job,state_sha,weight_sha=starts[arm]
     path=out.parent/f"{PREFIX}long-{arm}-{job}"
     old=read_json(path/"model_run.json")
     sel=read_json(path/"selected.json")
@@ -107,7 +107,7 @@ def evaluate_dev(net,dev,device):
     return scores
 
 
-def fit(out,net,lock,device,raw,dev,*,first=FIRST,limit=LIMIT,wait=WAIT):
+def fit(out,net,lock,device,raw,dev,*,first=FIRST,limit=LIMIT,wait=WAIT,starts=OLD):
     seed=lock["seed"]
     lengths=[len(r["z"]) for r in raw]
     plans=[digest(schedule(lengths,e,seed)) for e in range(1,limit+1)]
@@ -119,9 +119,9 @@ def fit(out,net,lock,device,raw,dev,*,first=FIRST,limit=LIMIT,wait=WAIT):
     if path.exists():
         stats=restore(path,net,opt,sig)
         if stats["plans"]!=digest(plans):raise ValueError("changed sample plan")
-    elif seed==811 and net.arm in OLD:
+    elif seed==811 and net.arm in starts:
         try:
-            q,info=previous(out,net,lock)
+            q,info=previous(out,net,lock,starts)
         except (ValueError,KeyError,FileNotFoundError) as err:
             stats["start"]["reason"]=str(err)
             print("RESTART_FROM_ZERO",err,flush=True)

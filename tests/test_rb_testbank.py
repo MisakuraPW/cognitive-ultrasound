@@ -20,3 +20,12 @@ def test_untruncated_projection():
     with pytest.raises(ValueError):evaluate(x,y,m,x[0])
     cache["observed"][0,1,1]+=1
     with pytest.raises(AssertionError):unpack(x,cache)
+
+
+def test_family_and_coverage():
+    from cognitive_ultrasound.rb_test import LOCKED,PRE,PLANS
+    mem={(name,seed) for name in ("bwmem","bmum","bupmem","bfmem") for seed in PLANS}
+    assert set(LOCKED)|{("bfmem",811)}==mem
+    assert set(PRE)=={"b1","b2","b2i","b2d","b2u"}
+    assert len(set(job for job,_ in LOCKED.values()))==7
+    assert all(len(k)==64 for rec in [*LOCKED.values(),*PRE.values()] for k in rec[1:])
