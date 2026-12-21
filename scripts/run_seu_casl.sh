@@ -47,6 +47,19 @@ case ${1:-help} in
                 *) echo "Cannot verify pacing job $row" >&2; exit 2 ;;
             esac
         fi
+        if [[ $task == flow-student-belief-rb-std-gaps ]]; then
+            parent=flow-student-belief-rb-blind
+            row=$(sacct -X -u "$(id -un)" -j 2036194 -nP --format=JobIDRaw,JobName%72,State)
+            [[ $row == "2036194|casl-$parent|"* ]] || exit 2
+            case "${row##*|}" in
+                COMPLETED) test -s "$root/jobs/acceleration/$parent-2036194/complete.json" ;;
+                PENDING|RUNNING|CONFIGURING|COMPLETING)
+                    deps=afterok:2036194
+                    if (( ${#dependency[@]} )); then deps+=",afterany:$RB_STD_AFTER"; fi
+                    dependency=(--dependency="$deps" --kill-on-invalid-dep=yes) ;;
+                *) echo "Unavailable blind selection $row" >&2; exit 2 ;;
+            esac
+        fi
         if [[ $task =~ ^flow-student-belief-rb-rt-(scoref|localf|jumpw|jumpf|lastw|lastf|spreadf)-([1-9][0-9]*)$ ]]; then
             arm=${BASH_REMATCH[1]}
             id=${BASH_REMATCH[2]}
