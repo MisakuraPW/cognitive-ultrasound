@@ -61,7 +61,124 @@ def summarize(d):
                       "steady_ms","serial_ms","correction_ms","cold_total_ms")),r["sha256"]]
 
 
+def family(task,r):
+    if task=="testbank":return "bfmem-811"
+    if task.startswith("test-lag"):return task[5:]
+    if task.startswith("test-"):return r["arm"]+"-"+r["seed"]
+    if task=="cross":return r["route"]+"/"+r["reader"]
+    if task.startswith("choose-"):return "action-"+r["rule"]
+    if task.startswith("cold-"):return r["method"]+"-"+r["mode"]
+    return task
+
+
+def summarize_pairs(root,ids):
+    import os
+    for k in ("OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS"):os.environ[k]="1"
+    import numpy as np
+    tables={}
+    hashes={}
+    for token in ids:
+        d,=root.glob(f"flow-student-belief-rb-*-{int(token)}")
+        receipt=verify(d)
+        task=d.name.split("belief-rb-")[1].rsplit("-",1)[0]
+        if json.loads((d/"model_run.json").read_bytes())["revision"]!=(d/"revision.txt").read_text().strip():
+            raise ValueError("revision")
+        hashes[token]=receipt["sha256"]
+        for filename in ("cases.csv","test.csv","val.csv"):
+            if filename not in receipt["members"]:continue
+            split="val" if filename=="val.csv" else "test"
+            with (d/filename).open(encoding="utf-8-sig") as f:
+                for r in csv.DictReader(f):
+                    if task!="cross" and (int(r["lines"])!=14 or float(r["projection"])!=0):
+                        raise ValueError("trajectory")
+                    tables.setdefault((split,family(task,r)),[]).append(r)
+    w=csv.writer(sys.stdout,lineterminator="\n")
+    w.writerow("split,method,reference,metric,n,mean,delta,lo,hi,wins,p05,p95".split(","))
+    for token,h in hashes.items():w.writerow(["sha",token,h])
+    for split,n,total in (("test",500,88167),("val",400,67996)):
+        groups={arm:g for (s,arm),g in tables.items() if s==split}
+        if not groups:continue
+        ref=next(iter(groups.values()))
+        lengths=[int(r["frames"]) for r in ref]
+        if sum(lengths)!=total:raise ValueError("frames")
+        for arm,g in groups.items():
+            if ([int(r["case"]) for r in g]!=list(range(n)) or [int(r["frames"]) for r in g]!=lengths):
+                raise ValueError("alignment "+arm)
+        boot=np.random.default_rng(88167).multinomial(n,np.ones(n)/n,size=5000)/n
+        def values(g,k):
+            a=np.array([float(v[k]) for v in g])
+            if not np.isfinite(a).all():raise ValueError(k)
+            return a
+        def emit(name,base,key,a,b):
+            d=a-b
+            lo,hi=np.quantile(boot@d,[.025,.975])
+            win=d>0 if key.endswith(("ssim","psnr")) else d<0
+            w.writerow([split,name,base,key,len(a),*(f"{v:.8f}" for v in
+                (a.mean(),d.mean(),lo,hi)),int(win.sum()),*np.round(np.quantile(d,[.05,.95]),8)])
+        pairs=[("lag1","lag0"),("lag1","bfmem-811"),("lag0","bfmem-811"),
+               ("feedback-fm","feedback-w"),("feedback-joint","feedback-fm"),
+               ("feedback-fm","feedback-plain"),("feedback-fm","lag1")]
+        shared=[("b2","b1"),("b2d","b2"),("b2i","b2"),("b2u","b2d"),("bs","b2u"),
+                ("bset","bs"),("bs","b1"),("bwmem","b1"),("bfmem","bs"),("bfmem","bwmem"),
+                ("bmum","bwmem"),("bupmem","bmum"),("bfmem","bupmem"),
+                ("multi-fm","multi-w"),("multi-hist","multi-fm"),("multi-corr","multi-hist"),
+                ("multi-corr","multi-w"),("multi-corr","bfmem"),
+                ("extend-bfmem","extend-bwmem"),("extend-bfmem","bfmem"),("extend-bwmem","bwmem")]
+        for arm in sorted(groups):
+            if arm.startswith("action-") and arm!="action-score":pairs.append((arm,"action-score"))
+            if arm.endswith(("-same","-grid")):pairs.append((arm,"bfmem-811"))
+            if arm.endswith("-grid"):pairs.append((arm,arm[:-5]+"-same"))
+        for a,b in shared:
+            for seed in ("811","2718"):
+                pairs.append((a+"-"+seed,b+"-"+seed))
+        main=("all_psnr","all_ssim","all_unobserved_mae","all_temporal_mae","tail_psnr")
+        for a,b in pairs:
+            if a not in groups or b not in groups:continue
+            lag=a.startswith(("lag","feedback"))
+            keys=main+(("lag1_psnr","lag1_ssim","lag1_unobserved_mae","lag1_temporal_mae") if lag else ())
+            if a.endswith(("-same","-grid")):keys+=("warm8_psnr","first_psnr","warm_psnr")
+            if a.startswith("multi-"):keys+=("d1_mae","d23_mae","d4_mae","depth0_mae","depth1_mae","depth2_mae")
+            for key in keys:
+                if not all(r.get(key) for g in (groups[a],groups[b]) for r in g):continue
+                emit(a,b,key,values(groups[a],key),values(groups[b],key))
+        for a,b in shared:
+            keys=[k+"-"+seed for k in (a,b) for seed in ("811","2718")]
+            if not all(k in groups for k in keys):continue
+            for metric in main:
+                u,v,x,y=[values(groups[k],metric) for k in keys]
+                emit(a,b,metric,(u+v)/2,(x+y)/2)
+        for arm,g in groups.items():
+            if arm.startswith("feedback-"):
+                for key in ("0","1","2","34","5"):
+                    count=values(g,"n"+key)
+                    before=values(g,"before"+key)
+                    after=values(g,"after"+key)
+                    if not count.sum():continue
+                    delta=(after-before).sum()/count.sum()
+                    lo,hi=np.quantile((boot@(after-before))/(boot@count),[.025,.975])
+                    w.writerow([split,arm,"instant","distance"+key,int(count.sum()),
+                        after.sum()/count.sum(),delta,lo,hi,int((after<before).sum())])
+            if arm.startswith("action-"):
+                emit(arm,"score","common_free_mae",values(g,"common_free_mae"),values(g,"score_free_mae"))
+            if "/" in arm:
+                for field in ("shared_psnr","all_psnr","warm_psnr","warm_ssim","warm_unobserved_mae",
+                              "lag1_psnr","zero_pixels","cold_mismatch","wall_s","steady_ms","first_ms"):
+                    if all(v.get(field) for v in g):w.writerow([split,arm,"-",field,n,values(g,field).mean()])
+
+
+def packed(root,ids):
+    import gzip
+    import base64
+    import contextlib
+    import io
+    rows=io.StringIO()
+    with contextlib.redirect_stdout(rows):
+        summarize_pairs(root,ids)
+    print(base64.b64encode(gzip.compress(rows.getvalue().encode("utf8"),mtime=0)).decode("ascii"))
+
+
 def main(root,ids):
+    if ids[0]=="pairs":return packed(root,ids[1:])
     out=csv.writer(sys.stdout,lineterminator="\n")
     out.writerow("job split arm n frames epoch stop psnr ssim free_mae temporal warm lag1 common tail first next8 steady_ms serial_ms correction_ms cold_total_ms archive_sha".split())
     for token in ids:
