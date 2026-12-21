@@ -131,6 +131,9 @@ fi
 if [[ $task =~ ^flow-student-belief-rb-matched-(jumpw|jumpf|scoref|lastw|lastf|localf|spreadf)$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_matched "$out" "$data" "${BASH_REMATCH[1]}"
 fi
+if [[ $task == flow-student-belief-rb-blind ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_blind "$out" "$data"
+fi
 if [[ $task == flow-student-belief-rb-age ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_age "$out" "$data"
 fi

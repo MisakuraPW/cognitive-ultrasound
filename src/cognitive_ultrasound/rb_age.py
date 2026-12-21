@@ -151,11 +151,11 @@ def choose(rows):
     return result,summary
 
 
-def inspect(group,x,i,prior):
-    y0,u0,m0,_=group["score"]
+def inspect(group,x,i,prior,rules=RULES):
+    y0,u0,m0,_=group[rules[0]]
     free=~np.logical_or.reduce([v[2] for v in group.values()])
     rows=[]
-    for rule in RULES:
+    for rule in rules:
         y,u,m,cost=group[rule]
         np.testing.assert_array_equal(y[0],y0[0])
         np.testing.assert_array_equal(u[[0,-1]],y[[0,-1]])
@@ -168,7 +168,7 @@ def inspect(group,x,i,prior):
                 if abs(float(prior[k])-stats[k])>1e-5:raise ValueError(k)
         stats.update({"late_"+k:v for k,v in evaluate(x,u,m,y[0]).items() if k.endswith(("psnr","ssim","mae","mse"))})
         stats.update(equal_mask=np.all(m[1:]==m0[1:],1).mean(),overlap=(m[1:]&m0[1:]).sum(1).mean())
-        # Regional strata fixed by score history. Compare both on the same unobserved targets.
+        # Regional strata fixed by the reference history. Compare both on the same unobserved targets.
         t=np.arange(len(x))[:,None]
         age=t-np.maximum.accumulate(np.where(m0,t,-1),0)
         pad=np.pad(age,((0,0),(1,1)),constant_values=100000)
