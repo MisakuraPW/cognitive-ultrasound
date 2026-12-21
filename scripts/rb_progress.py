@@ -65,6 +65,7 @@ def family(task,r):
     if task=="testbank":return "bfmem-811"
     if task.startswith("test-lag"):return task[5:]
     if task.startswith("test-"):return r["arm"]+"-"+r["seed"]
+    if task=="density":return "density-"+r["rule"]
     if task=="cross":return r["route"]+"/"+r["reader"]
     if task.startswith("choose-"):return "action-"+r["rule"]
     if task.startswith("cold-"):return r["method"]+"-"+r["mode"]
@@ -125,6 +126,9 @@ def summarize_pairs(root,ids):
                 ("dual-predict","dual-carry"),("dual-predict","dual-w"),
                 ("multi-corr","multi-w"),("multi-corr","bfmem"),
                 ("extend-bfmem","extend-bwmem"),("extend-bfmem","bfmem"),("extend-bwmem","bwmem")]
+        pairs.extend([("density-"+a,"density-"+b) for a,b in
+                      [("shared","jump"),("last","jump"),("mean","jump"),("particles","jump"),
+                       ("mean","last"),("particles","last"),("particles","mean")]])
         for arm in sorted(groups):
             if arm.startswith("action-") and arm!="action-score":pairs.append((arm,"action-score"))
             if arm.endswith(("-same","-grid")):pairs.append((arm,"bfmem-811"))
@@ -138,6 +142,9 @@ def summarize_pairs(root,ids):
             lag=a.startswith(("lag","feedback"))
             keys=main+(("lag1_psnr","lag1_ssim","lag1_unobserved_mae","lag1_temporal_mae") if lag else ())
             if a.endswith(("-same","-grid")):keys+=("warm8_psnr","first_psnr","warm_psnr")
+            if a.startswith("density-"):
+                keys+=("late_all_psnr","lag1_psnr","late_lag1_psnr","late_lag1_ssim",
+                       "late_lag1_unobserved_mae","now_joint_mae","late_joint_mae","late_tail_psnr")
             if a.startswith("dual-"):
                 keys+=("lag1_psnr","late_lag1_psnr","late_all_psnr","late_all_ssim",
                        "late_all_unobserved_mae","late_all_temporal_mae","late_tail_psnr")

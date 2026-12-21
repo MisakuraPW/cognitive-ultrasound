@@ -128,6 +128,9 @@ fi
 if [[ $task =~ ^flow-student-belief-rb-dual-(carry|predict|w)-(811|2718)$ ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_dual_run "$out" "$data" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 fi
+if [[ $task == flow-student-belief-rb-density ]]; then
+    exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_density "$out" "$data"
+fi
 if [[ $task == flow-student-belief-rb-cross ]]; then
     exec env -u LD_LIBRARY_PATH PYTHONNOUSERSITE=1 "$torch_python" -u -m cognitive_ultrasound.rb_cross "$out" "$data"
 fi
