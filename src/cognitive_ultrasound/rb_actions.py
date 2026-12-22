@@ -14,10 +14,15 @@ SETS=("score","balanced","aged","jump","reverse","cycle")
 CHANNELS=12
 
 
-def proposals(net,head,z,age,past,t,phases=None):
+def proposals(net,head,z,age,past,t,phases=None,*,capture=False):
     """No observation of t. Candidate 0 is always the original frozen score."""
-    ref=head.plan(net,z)[0]
-    s=net.scores(packed(net,z)).clamp_min(1e-9)
+    score=net.scores(packed(net,z))
+    if capture:
+        from .fusion_engine import capture_select
+        ref=capture_select(*head.selector(z,score))
+    else:
+        ref=head.plan(net,z)[0]
+    s=score.clamp_min(1e-9)
     log=s.log()
     log=(log-log.mean(1,keepdim=True)).clamp(-5,5)
     def blocks(b):

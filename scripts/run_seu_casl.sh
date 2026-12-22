@@ -267,7 +267,7 @@ case ${1:-help} in
             if [[ $task == flow-student-1024-* ]]; then student_prefix=flow-student-1024; fi
             if [[ $task =~ ^flow-student-belief-rb-(pmem|umem)$ || $task == flow-student-belief-rb-swaps || ( $task == flow-student-belief-rb-inc-* && ${parent:-} == flow-student-belief-rb-swaps ) ]]; then
                 test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"
-            elif [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine|classic|density|cover|ages|gaps|cold|direct)$ ]]; then
+            elif [[ $task =~ ^flow-student-belief-rb-std-(read811|read2718|multi|extend|dual|refine|classic|classicfix|density|cover|ages|gaps|cold|direct)$ ]]; then
                 test -s "$root/jobs/acceleration/flow-student-belief-rb-cold-flow-2027840/selected.json"
             elif [[ $task == flow-student-belief-rb-rt-* && -n ${parent:-} ]]; then
                 :

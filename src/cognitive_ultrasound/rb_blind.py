@@ -35,18 +35,16 @@ def plan(base,pair,age,kind,beta):
     if kind!="blind":
         a=age.clamp_max(8) if kind=="local8" else age
         scores=base+.5*scale*reward(a,"local")
-    if beta==0:return select(scores,pair)
     gap=missing(age)
     used=torch.zeros_like(gap)
     order=[]
     col=torch.arange(112,device=base.device)
-    batch=torch.arange(len(base),device=base.device)
     for _ in range(14):
-        live=scores+beta*scale*gain(gap)
+        live=scores+beta*scale*gain(gap) if beta else scores
         j=live.masked_fill(used,-torch.inf).argmax(1)
         gap=gap&((col-j[:,None]).abs()>1)
-        used[batch,j]=True
-        scores=scores+pair[batch,j]
+        used.scatter_(1,j[:,None],True)
+        scores=scores+pair.gather(1,j[:,None,None].expand(-1,1,112)).squeeze(1)
         order.append(j)
     return used,torch.stack(order,1)
 

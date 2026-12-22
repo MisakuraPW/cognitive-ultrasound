@@ -72,7 +72,7 @@ def test_policy(group,a):
     history=[]
     for t in range(10):
         ix=api.plan()
-        if t and group=="direct":
+        if t and (group in ("direct","gaps") or api.rank):
             api.graph=True
             try:assert torch.equal(api.mask,api._select())
             finally:api.graph=False

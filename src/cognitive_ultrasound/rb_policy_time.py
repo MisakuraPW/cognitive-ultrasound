@@ -47,7 +47,7 @@ class PolicyStream(OnlineDual):
             if not self.graph:return self.head.plan(self.net,self.z)[0]
             return capture_select(*self.head.selector(self.z,None))
         if self.rank:
-            f,m=proposals(self.net,self.head,self.z,self.age,self.history,None,self.phases)
+            f,m=proposals(self.net,self.head,self.z,self.age,self.history,None,self.phases,capture=self.graph)
             i=self.cfg["rank"](f,m).argmax(1)
             return m.gather(1,i[:,None,None].expand(-1,1,112))[:,0]
         if self.r=="f0":return self.net.action(packed(self.net,self.z))

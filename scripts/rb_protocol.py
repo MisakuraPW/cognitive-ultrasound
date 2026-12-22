@@ -82,9 +82,25 @@ def check(rows):
     return q
 
 
-def collect(p):
-    rec=receipt(p)
+def collect(p,partial=False):
     cfg=read(p/"model_run.json")
+    if partial:
+        if (p.name!="flow-student-belief-rb-std-classic-2036698" or
+            sha(p/"model_run.json")!="fc0c0485be2b35af7ef157da7f928f26616bf9968233088290f9f105d8ff88bd" or
+            sha(p/"device.json")!="c5b37e0718d70fbeb50c4a06d161c4e79a8c261d40b52fed39f6056378dec162"):
+            raise ValueError("classic parent identity")
+        # Parent never reached a group receipt. Verify each completed child independently.
+        cfg["items"]=cfg["items"][:5]
+        rec={"sha256":None}
+    else:
+        rec=receipt(p)
+        if cfg.get("reuse_classic"):
+            prior=p.parent/"flow-student-belief-rb-std-classic-2036698"
+            src=read(prior/"model_run.json")
+            if (cfg["reuse_classic"]!=2036698 or cfg["items"]!=src["items"][5:] or
+                any(cfg[k]!=v for k,v in src.items() if k not in ("items","revision"))):
+                raise ValueError("different recovery contract")
+            yield from collect(prior,partial=True)
     if (cfg.get("test")!=TEST or cfg.get("precision")!="FP32" or
         read(p/"device.json")["gpu"]!="NVIDIA RTX A6000"):raise ValueError("protocol")
     old=rec["sha256"]=="c281f510dc0d4398d68293b2676e54d6a3de70f79bd02cfd37c671e5c3829a54"
@@ -107,6 +123,7 @@ def collect(p):
                 raise ValueError("delay contract")
             groups.append((cfg["group"],a,s,j,f,sub["modes"]))
     for g,a,s,j,f,modes in groups:
+        if partial:rec=receipt(f)
         setup=read(f/"startup.json")
         cases=table(f/"cases.csv")
         times=table(f/"summary.csv")

@@ -254,6 +254,12 @@ def run(out,group,item,names,refs,data,d):
 
 
 def main(out,data,group):
+    recovery=group=="classicfix"
+    if recovery:group="classic"
+    items=REGISTRY[group]
+    if recovery:
+        items=items[5:]
+        if [a for a,s,j in items]!=["geom","belief","jump_self"]:raise ValueError("recovery list")
     d=configure(False,3)
     if torch.cuda.get_device_name()!="NVIDIA RTX A6000":raise ValueError("card")
     identity,groups=cohort()
@@ -266,20 +272,21 @@ def main(out,data,group):
     if len(refs)!=500 or sum(int(r["frames"]) for r in refs)!=88167:raise ValueError("reference")
     atomic_json(out/"device.json",environment(d))
     bind(out,dict(protocol="sparse-stream-v1",revision=(out/"revision.txt").read_text().strip(),
-        group=group,items=[list(x) for x in REGISTRY[group]],test=digest(names),cohort=identity,reference=proof,
+        group=group,items=[list(x) for x in items],test=digest(names),cohort=identity,reference=proof,
+        reuse_classic=2036698 if recovery else None,
         inputs=digest([fingerprint(data/"test"/n) for n in names]),card=torch.cuda.get_device_name(),
         cold_cache=False,precision="FP32",budget=14,decision="host mask and indices",inputs_resident=True,
         outputs_resident=True,scan_wait="not measured",steady="t>=2",first_and_last="instant"))
     allrows=[]
     files=["model_run.json","device.json","standard.csv","run.json"]
-    for item in REGISTRY[group]:
+    for item in items:
         allrows.extend(run(out,group,item,names,refs,data,d))
         folder=f"{item[0]}-{item[1]}/"
         files.extend(folder+k for k in ("complete.json","cases.csv","model_run.json","summary.csv","startup.json"))
         table(out/"standard.csv",allrows)
         gc.collect()
         torch.cuda.empty_cache()
-    atomic_json(out/"run.json",dict(arms=len(REGISTRY[group]),modes=len(allrows),cases=500,frames=88167))
+    atomic_json(out/"run.json",dict(arms=len(items),modes=len(allrows),cases=500,frames=88167))
     report_bundle(out,files)
     atomic_json(out/"complete.json",read_json(out/"analysis_receipt.json"))
     print("STANDARD_OK",group,len(allrows),flush=True)
