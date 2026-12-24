@@ -17,7 +17,7 @@ case "$1" in
         partition=${3:?partition}
         resume=${4:-new}
         case "$mode:$partition" in
-            cpu:6126-24C-192G|cpu:6240-36C-192G) spec=(--cpus-per-task=6 --time=03:00:00) ;;
+            cpu:6126-24C-192G|cpu:6240-36C-192G) spec=(--cpus-per-task=4 --time=01:00:00) ;;
             gpu:gpu_4090D_low|gpu:gpu-L20|gpu:gpu-A6000|gpu:gpuB)
                 spec=(--gres=gpu:1 --cpus-per-task=3 --time=24:00:00)
                 [[ -f "$repo/src/cognitive_ultrasound/field_train.py" ]] ;;
