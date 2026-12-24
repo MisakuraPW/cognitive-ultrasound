@@ -32,6 +32,8 @@ class LockedReadout(unittest.TestCase):
         v=aggregate(cases,"a")
         self.assertAlmostEqual(v["ms"],(4+12)/12)
         self.assertAlmostEqual(v["late_cold"],1.25)
+        self.assertAlmostEqual(v["now_mae"],.075)
+        self.assertAlmostEqual(v["late_unobserved_mae"],.1)
         self.assertAlmostEqual(v["now_fps"],16/.021)
         self.assertEqual(v["frames"],16)
         y[0,0,0]=1.

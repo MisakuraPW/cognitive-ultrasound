@@ -87,7 +87,9 @@ def assess(target,m,y,late,clock):
         times=np.array(v["dt"],dtype="d")
         psnr=10*np.log10(4/np.mean(diff*diff,axis=(1,2)).clip(min=1.e-12))
         row[deadline+"_db"]=float(psnr.mean())
-        row[deadline+"_mae"]=float(np.abs(diff).mean()/2)
+        # Match speedbench.measurements on [-1,1], including the unscaled MAE.
+        row[deadline+"_mae"]=float(np.abs(diff).mean())
+        row[deadline+"_unobserved_mae"]=float(np.abs(diff).transpose(0,2,1)[~m].mean())
         row[deadline+"_cold"]=float(times[0,1])
         row[deadline+"_first"]=float(times[1,1])
         row[deadline+"_ms"]=float(times[2:,1].mean())
