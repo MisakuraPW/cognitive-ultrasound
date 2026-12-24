@@ -64,8 +64,8 @@ bash scripts/run_seu_casl.sh submit field-spectrum 6126-24C-192G
 bash scripts/run_seu_casl.sh submit field-fresh-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-carry-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-detail-s811 gpu_4090D_low
-bash scripts/run_seu_casl.sh submit field-direct-s811 gpuB
-bash scripts/run_seu_casl.sh submit field-through-s811 gpuB
+bash scripts/run_seu_casl.sh submit field-direct-s811 gpu_4090D_low
+bash scripts/run_seu_casl.sh submit field-through-s811 gpu_4090D_low
 # After every one of the five weights has been locked:
 bash scripts/run_seu_casl.sh submit field-choice-s811 gpu_4090D_low
 ~~~
@@ -75,3 +75,32 @@ bash scripts/run_seu_casl.sh submit field-choice-s811 gpu_4090D_low
 ## 逐例配对报告
 
 五组均完成训练、验证和完整测试后，可在 CPU 分区执行 `bash scripts/run_seu_casl.sh submit field-pairs-s811 6126-24C-192G`。它仅核验五个原始结果目录和逐例表，按病例重采样 5,000 次。没有重新读取影像或重复推理。字段 mean、lo、hi、median、positive、equal 依次记录配对均差、95% 百分位区间两端、中位数、正差例数与零差例数。差值是前者减后者，change 为同一个模型晚一帧减即时。MAE 和误差指标的负差才表示改善。验证、测试、两种显示时限独立报告。区间反映本次锁定权重下的病例差异，不能代替重新训练的随机种子比较。脚本不参与定型。
+
+## 已定型权重与逐帧使用
+
+在运行完整的共同验证之后，使用对应的 choice 作业目录导出只读基线。在计算节点或本地计算机执行，避免在登录节点运行模型。
+
+~~~bash
+export PYTHONPATH="$PWD/src"
+python -m cognitive_ultrasound.field_release "$HOME/casl/jobs/field/choice-s811-$CHOICE_JOB" "$HOME/casl/selected/s811"
+~~~
+
+导出器复算预先锁定的择型规则。核对验证来源、训练协议摘要、择权分数、轮次、权重 SHA-256 和完整参数，不读取 test 分数或影像。复用相同目录将校验原件，计时或来源不同则拒绝覆盖。可用 `load_model(folder,device)` 取得 PyTorch 模型继续做研究，或以 `SparseStream` 逐帧调用。二者不需要下载教师资产。
+
+~~~python
+from cognitive_ultrasound.field_release import SparseStream
+
+stream = SparseStream("selected/s811", device="cuda:0", graph=True)
+stream.reset("clip-001", delay=True)
+for t in range(frame_count):
+    ix = stream.plan()                  # 无本帧信息，CPU int64，14 条
+    values = acquire(t, ix)            # 按 ix 顺序给出 14 × 112 的 float32 读数
+    now, refined = stream.receive(ix, values)
+    emit(t, now)
+    if refined is not None:
+        revise(t - 1, refined)
+~~~
+
+上例中的数据源、emit 和 revise 由调用者提供。要用已归一化的完整极坐标视频模拟时，读取接口可写为 `frames[t].index_select(1, ix.to(frames.device)).T.contiguous()`。输入和输出均为本研究的 [-1,1] 极坐标亮度，不能直接传入原始 RF 或 MRI k 空间。序列名只确定随机输入，换视频先 reset。CPU 使用 `device="cpu", graph=False`。GPU 图执行先用合成变化输入核对动作和状态，不把校验时长计入推理。绝对速度按正式作业的硬件与计时协议报告。
+
+第 0 帧固定采集。第 0、1 帧只返回即时图像。t ≥ 2 时才会给出 t−1 的修订图像，首帧和末帧保留即时版本。一个实例同一时刻只处理一段视频。获取动作后提供读数，再请求下一次动作。读出器状态私有，模型不根据修订结果回头改采集。
