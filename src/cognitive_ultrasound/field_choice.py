@@ -19,9 +19,9 @@ BAND=.02
 CLOCK_BAND=.02
 
 
-def rank(rows,band=BAND):
+def rank(rows,band=BAND,*,variants=VARIANTS):
     """Validation score, same-card timing, then size. Do not reward timing jitter."""
-    if {r["variant"] for r in rows}!=set(VARIANTS) or len(rows)!=len(VARIANTS):
+    if {r["variant"] for r in rows}!=set(variants) or len(rows)!=len(variants):
         raise ValueError("one result per registered architecture")
     if len(set((r["card"],r["node"],r["runtime"],r["fold"]) for r in rows))!=1:
         raise ValueError("mixed benchmark protocols")
@@ -37,9 +37,9 @@ def rank(rows,band=BAND):
                 within_clock=[r["variant"] for r in cost],db=band,clock_ratio=CLOCK_BAND)
 
 
-def sequence(i):
+def sequence(i,variants=VARIANTS):
     # With 500 cases and 5 arms, each arm occupies each order slot 100 times.
-    v=list(VARIANTS)
+    v=list(variants)
     if (i//len(v))%2:v.reverse()
     j=i%len(v)
     return v[j:]+v[:j]
@@ -132,6 +132,21 @@ def main(out,data,seed):
             raise ValueError("source mismatch")
         nets[key]=model
         src[key]=dict(folder=path.name,signature=sig,locked=locked)
+    per,cases,frozen,stamp=benchmark(out,data,device,names,ns,index,nets,src,start)
+    decision=rank(per)
+    result=dict(registered=frozen,values=per,
+                paired=paired(cases,["now_db","late_db","score","ms"]),**decision)
+    write_rows(out/"cases.csv",[dict(case=i,arm=k,**r[k]) for i,r in enumerate(cases) for k in VARIANTS])
+    write_rows(out/"benchmark.csv",per)
+    write_json(out/"result.json",result)
+    write_json(out/"complete.json",dict(stamp=stamp,winner=decision["winner"]["variant"],
+        seconds=time.monotonic()-start,job=os.environ["SLURM_JOB_ID"]))
+    log("BENCH_LOCKED",**decision)
+
+
+@torch.no_grad()
+def benchmark(out,data,device,names,ns,index,nets,src,start):
+    keys=tuple(nets)
     # Quantitative selection uses a second, shared validation stream and the
     # deployment interface. The original validation scores are reported separately.
     sample=torch.from_numpy(read(data/"val"/names["val"][0])[:25]).to(device)
@@ -146,7 +161,7 @@ def main(out,data,seed):
         log("SAME_BACKEND_EAGER",reason=str(error)[:300])
         api=eager
         backend="eager"
-    for key in VARIANTS:
+    for key in keys:
         passes(api[key],sample,"validation-warmup",0)
     common=dict(runtime=backend,card=torch.cuda.get_device_name(),fold=index,
                 node=os.environ.get("SLURMD_NODENAME",os.uname().nodename),
@@ -170,29 +185,21 @@ def main(out,data,seed):
             x=read(data/"val"/name)
             z=torch.from_numpy(x).to(device)
             rows={}
-            for key in sequence(i):
+            for key in sequence(i,keys):
                 m,now,late,times=passes(api[key],z,name,i)
                 rows[key]=assess(x,m,now,late,times)
             write_json(file,dict(stamp=stamp,case=i,rows=rows))
-        if [rows[k]["frames"] for k in VARIANTS]!=[ns["val"][i]]*len(VARIANTS):
+        if [rows[k]["frames"] for k in keys]!=[ns["val"][i]]*len(keys):
             raise ValueError("incomplete validation")
         cases.append(rows)
         if i%25==24:log("COMMON_VALIDATION",videos=i+1,seconds=time.monotonic()-start)
     per=[]
-    for key in VARIANTS:
+    for key in keys:
         stats=aggregate(cases,key)
         per.append(dict(variant=key,**common,**stats,
             resident_bytes=bytes_at_warm(api[key]),weights=sum(p.numel() for p in nets[key].parameters()),
             chosen_epoch=src[key]["locked"]["epoch"],first_stream=src[key]["locked"]["selection"]))
-    decision=rank(per)
-    result=dict(registered=frozen,values=per,
-                paired=paired(cases,["now_db","late_db","score","ms"]),**decision)
-    write_rows(out/"cases.csv",[dict(case=i,arm=k,**r[k]) for i,r in enumerate(cases) for k in VARIANTS])
-    write_rows(out/"benchmark.csv",per)
-    write_json(out/"result.json",result)
-    write_json(out/"complete.json",dict(stamp=stamp,winner=decision["winner"]["variant"],
-        seconds=time.monotonic()-start,job=os.environ["SLURM_JOB_ID"]))
-    log("BENCH_LOCKED",**decision)
+    return per,cases,frozen,stamp
 
 
 if __name__=="__main__":
