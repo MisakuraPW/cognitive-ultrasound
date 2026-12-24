@@ -8,11 +8,12 @@ tag=${2:?field task name}
 case "$tag" in
     mechanism|controls|exact) mode=cpu ;;
     histories-j*|count-j*|law-j*) mode=probe ;;
+    choice-s*) mode=choice ;;
     fresh-s*|carry-s*|detail-s*|direct-s*|through-s*) mode=gpu ;;
     *) echo "Unknown field arm $tag" >&2; exit 2 ;;
 esac
 case "$mode" in
-    gpu) [[ $tag =~ ^[a-z]+-s[1-9][0-9]{0,8}$ ]] ;;
+    gpu|choice) [[ $tag =~ ^[a-z]+-s[1-9][0-9]{0,8}$ ]] ;;
     probe) [[ $tag =~ ^[a-z]+-j[1-9][0-9]{0,8}$ ]] ;;
 esac
 job="field-$tag"
@@ -20,12 +21,21 @@ case "$1" in
     submit)
         partition=${3:?partition}
         resume=${4:-new}
+        if [[ $mode == choice ]]; then
+            for name in fresh carry detail direct through; do
+                ready=("$base/$name-s${tag##*-s}-"*/locked.json)
+                [[ ${#ready[@]} -eq 1 && -e ${ready[0]} ]]
+            done
+        fi
         if [[ $mode == probe ]]; then
             sources=("$base/"*-s[0-9]*-"${tag##*-j}")
             [[ ${#sources[@]} -eq 1 && -f ${sources[0]}/locked.json && -f ${sources[0]}/best.pt ]]
             [[ $tag != law-* || ${sources[0]##*/} != direct-* ]]
         fi
         case "$mode:$partition" in
+            choice:gpu_4090D_low|choice:gpu-L20|choice:gpu-A6000|choice:gpuB)
+                spec=(--gres=gpu:1 --cpus-per-task=3 --time=02:00:00)
+                [[ -f "$repo/src/cognitive_ultrasound/field_choice.py" ]] ;;
             probe:gpu_4090D_low|probe:gpu-L20|probe:gpu-A6000|probe:gpuB)
                 spec=(--gres=gpu:1 --cpus-per-task=3 --time=04:00:00)
                 [[ -f "$repo/src/cognitive_ultrasound/field_response.py" ]] ;;
@@ -97,6 +107,10 @@ case "$1" in
                 "$out" "$data" "$SLURM_CPUS_PER_TASK"
         fi
         nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+        if [[ $mode == choice ]]; then
+            exec env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_choice \
+                "$out" "$data" "${tag##*-s}"
+        fi
         if [[ $mode == probe ]]; then
             exec env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_response \
                 "$out" "$data" "${tag%-j*}" "${tag##*-j}"

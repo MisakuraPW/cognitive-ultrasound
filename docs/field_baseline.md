@@ -38,6 +38,12 @@ direct 暖帧将上一时刻的预测粒子同时作为两个槽的初始值，�
 
 训练及主评测固定使用 EchoNet 既定测量规格。模型、稀疏读入和单块训练计算接受 `Engine(variant, FieldSpec(height, width, lines, particles, initial))`。空间分辨率、预算、粒子数和首次曝光可显式传入。高度需能沿深度折叠两次。奇数角宽不要求对齐到八组。非默认粒子数须给 `sample` 传同样的 `particles`。只用两个及以上的粒子计算样本方差和样本 CRPS。初帧固定掩膜不用于暖帧。正式作业清单、数据转换和评价仍固定在 EchoNet。改变探头几何、RF 或 k 空间需要定义各自的测量算子与数据划分。
 
+## 训练后统一择型
+
+五个作业各自用每轮验证集成绩锁权重。五个锁都存在后，用相同的卡、同一个进程、同一组验证视频和一组独立于择权时的新随机输入重新裁决架构。运行时交错五种方法的次序，每个方法在每个顺序上出现 100 次。任一版本不能通过图捕获核对，则整个比较统一用 eager。模型用同一套稀疏读数接口运行，先决策再收到实测结果。即时及晚一帧各自在全部验证视频上运行并校验即时输出完全一致。择型代码不打开测试结果，候选模型无需额外训练。
+
+按病例等权平均两个显示时限下的 PSNR。最高分以下 0.02 dB 内的版本，优先选择暖帧时延低的。时延按两个时限的逐帧均值等权合并。相距最快方案不超过 2% 时，将时延视为工程上难区分，依序选择在线状态和模型所占总字节较少、验证得分较高者。有关阈值只用于作出一次有限选择，不能宣称统计学等价。要报告此前测试成绩时，注明各自实测设备，跨卡绝对时延对照用这次的同卡验证计时。结构定型后才能开展后两项研究。
+
 ## 平台入口
 
 先核对 Git 提交、学校历史和现有队列。在学校仓库按资源选择允许分区，每个名称只提交一次。
@@ -51,6 +57,8 @@ bash scripts/run_seu_casl.sh submit field-carry-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-detail-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-direct-s811 gpuB
 bash scripts/run_seu_casl.sh submit field-through-s811 gpuB
+# After every one of the five weights has been locked:
+bash scripts/run_seu_casl.sh submit field-choice-s811 gpu_4090D_low
 ~~~
 
 日志位于 ~/casl/jobs/field/field-名称-作业号.log。输出在 ~/casl/jobs/field/名称-首次作业号。接续时在任务名末尾加 -resume-首次作业号。CPU 分析与 GPU 训练没有依赖。CPU 对象是可见历史最后一次读数的线性校正，不能冒充真实的模型后验。GPU 验证在每帧同一历史直接报告预测、局部校正、条件中心与四粒子估计在未测区的风险。
