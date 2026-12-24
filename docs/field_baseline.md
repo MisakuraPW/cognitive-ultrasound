@@ -71,3 +71,7 @@ bash scripts/run_seu_casl.sh submit field-choice-s811 gpu_4090D_low
 ~~~
 
 日志位于 ~/casl/jobs/field/field-名称-作业号.log。输出在 ~/casl/jobs/field/名称-首次作业号。接续时在任务名末尾加 -resume-首次作业号。CPU 分析与 GPU 训练没有依赖。CPU 对象是可见历史最后一次读数的线性校正，不能冒充真实的模型后验。GPU 验证在每帧同一历史直接报告预测、局部校正、条件中心与四粒子估计在未测区的风险。
+
+## 逐例配对报告
+
+五组均完成训练、验证和完整测试后，可在 CPU 分区执行 `bash scripts/run_seu_casl.sh submit field-pairs-s811 6126-24C-192G`。它仅核验五个原始结果目录和逐例表，按病例重采样 5,000 次。没有重新读取影像或重复推理。字段 mean、lo、hi、median、positive、equal 依次记录配对均差、95% 百分位区间两端、中位数、正差例数与零差例数。差值是前者减后者，change 为同一个模型晚一帧减即时。MAE 和误差指标的负差才表示改善。验证、测试、两种显示时限独立报告。区间反映本次锁定权重下的病例差异，不能代替重新训练的随机种子比较。脚本不参与定型。

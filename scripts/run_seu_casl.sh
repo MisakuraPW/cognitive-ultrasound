@@ -7,7 +7,7 @@ root=${CASL_SEU_ROOT:-$HOME/casl}
 usage() {
     printf '%s\n' \
         'Usage:' \
-        '  bash scripts/run_seu_casl.sh submit field-{mechanism,controls,exact,spectrum,VARIANT-sSEED,choice-sSEED,histories-jID,count-jID,law-jID}[-resume-JOB_ID] partition' \
+        '  bash scripts/run_seu_casl.sh submit field-{mechanism,controls,exact,spectrum,VARIANT-sSEED,choice-sSEED,pairs-sSEED,histories-jID,count-jID,law-jID}[-resume-JOB_ID] partition' \
         '  bash scripts/run_seu_casl.sh submit native-belief[-resume-JOB_ID] partition' \
         '  bash scripts/run_seu_casl.sh submit measurements-{fs,technion,verify} cpu_partition' \
         '  bash scripts/run_seu_casl.sh submit TASK [partition]' \

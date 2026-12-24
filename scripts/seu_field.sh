@@ -9,11 +9,12 @@ case "$tag" in
     mechanism|controls|exact|spectrum) mode=cpu ;;
     histories-j*|count-j*|law-j*) mode=probe ;;
     choice-s*) mode=choice ;;
+    pairs-s*) mode=pairs ;;
     fresh-s*|carry-s*|detail-s*|direct-s*|through-s*) mode=gpu ;;
     *) echo "Unknown field arm $tag" >&2; exit 2 ;;
 esac
 case "$mode" in
-    gpu|choice) [[ $tag =~ ^[a-z]+-s[1-9][0-9]{0,8}$ ]] ;;
+    gpu|choice|pairs) [[ $tag =~ ^[a-z]+-s[1-9][0-9]{0,8}$ ]] ;;
     probe) [[ $tag =~ ^[a-z]+-j[1-9][0-9]{0,8}$ ]] ;;
 esac
 job="field-$tag"
@@ -21,6 +22,12 @@ case "$1" in
     submit)
         partition=${3:?partition}
         resume=${4:-new}
+        if [[ $mode == pairs ]]; then
+            for name in fresh carry detail direct through; do
+                ready=("$base/$name-s${tag##*-s}-"*/complete.json)
+                [[ ${#ready[@]} -eq 1 && -e ${ready[0]} ]]
+            done
+        fi
         if [[ $mode == choice ]]; then
             for name in fresh carry detail direct through; do
                 ready=("$base/$name-s${tag##*-s}-"*/locked.json)
@@ -43,6 +50,7 @@ case "$1" in
             probe:gpu_4090D_low|probe:gpu-L20|probe:gpu-A6000|probe:gpuB)
                 spec=(--gres=gpu:1 --cpus-per-task=3 --time=04:00:00)
                 [[ -f "$repo/src/cognitive_ultrasound/field_response.py" ]] ;;
+            pairs:6126-24C-192G|pairs:6240-36C-192G) spec=(--cpus-per-task=1 --time=00:20:00) ;;
             cpu:6126-24C-192G|cpu:6240-36C-192G) spec=(--cpus-per-task=4 --time=01:00:00) ;;
             gpu:gpu_4090D_low|gpu:gpu-L20|gpu:gpu-A6000|gpu:gpuB)
                 spec=(--gres=gpu:1 --cpus-per-task=3 --time=24:00:00)
@@ -106,6 +114,10 @@ case "$1" in
         export CUBLAS_WORKSPACE_CONFIG=:4096:8
         echo "FIELD_RUN job=$SLURM_JOB_ID rev=$rev data=$data output=$out"
         py="$root/envs/fast-belief/bin/python"
+        if [[ $mode == pairs ]]; then
+            exec env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_pairs \
+                "$out" "${tag##*-s}"
+        fi
         if [[ $mode == cpu ]]; then
             exec env -u LD_LIBRARY_PATH "$py" -u -m "cognitive_ultrasound.field_$tag" \
                 "$out" "$data" "$SLURM_CPUS_PER_TASK"
