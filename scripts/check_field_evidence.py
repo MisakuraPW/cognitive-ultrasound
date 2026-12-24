@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from cognitive_ultrasound.field_evidence import (collect,choose,times,risks,compact,
-                                                 summarize,ssim,score)
+                                                 summarize,ssim,score,cov_features)
 from cognitive_ultrasound.field_model import Engine,masked
 
 torch.set_num_threads(3)
@@ -31,6 +31,14 @@ y=torch.randn(2,1,5,6)
 r=risks(z,c,y,True)
 torch.testing.assert_close(r['conditional']-r['center'],r['offset']+r['interaction'])
 assert torch.all(score(z,y)>=0)
+# Exhaust all four iid pairs on a discrete law with Cov=0.5.
+import itertools
+law=torch.tensor([[1.,1.5],[-1.,-1.5],[1.,-.5],[-1.,.5]])
+v=law[torch.tensor(list(itertools.product(range(4),repeat=4)))]
+u=cov_features(v[:,:,:1],v[:,:,1:])
+torch.testing.assert_close(u[:,0].mean(),torch.tensor(.25))
+assert u[:,0].min()<0 and u[:,1].mean()>.25
+torch.testing.assert_close(u,cov_features(v[:,[1,3,0,2],:1],v[:,[1,3,0,2],1:]))
 with torch.inference_mode():
     for mode in ['fresh','detail','direct','through']:
         net=Engine(mode).eval()

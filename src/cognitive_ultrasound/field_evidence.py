@@ -209,7 +209,7 @@ def branch(net,old,mem,x,prev,m,score0,e,picks,other):
     out['disagreement']=pred_sd.square().mean(1).gather(1,lines)
     out['self']=(img[:,3]-x).square().mean(1).gather(1,lines)
     out['common_n']=common.sum(1)
-    out['read_bias']=(mean((ld(img.flatten(0,1))[:,0].reshape_as(center)-center).square(),common[:,None]))
+    out['read_bias']=mean((ld(img.flatten(0,1))[:,0].reshape_as(center)-center).square(),common[:,None])
     out['replicate_cost']=mean((qbar-mu).square(),common[:,None])
     out['own_shift']=mean((var-var[:,other_arm]).abs(),common[:,None])
     out['late_n']=late_common.sum(1)
@@ -242,6 +242,19 @@ def branch(net,old,mem,x,prev,m,score0,e,picks,other):
     return out,traces,img[:,0],back[:,0]
 
 
+def cov_features(a,b):
+    """[batch, four draws, depth]. Retain negative unbiased estimates."""
+    x=a-a.mean(1,keepdim=True)
+    y=b-b.mean(1,keepdim=True)
+    plug=((x*y).sum(1)/3).square()
+    prod=(x.square().sum(1)/3)*(y.square().sum(1)/3)
+    def u(z):
+        a,b,c,d=z.unbind(1)
+        return torch.stack(((a-b)*(c-d),(a-c)*(b-d),(a-d)*(b-c)),1)
+    pair=(u(x)*u(y)).sum(1)/12
+    return torch.stack((pair,plug,prod),1).mean(-1)
+
+
 def rectangle(net,old,mem,x,prev,m,scores,lines,eps,picks,img,back):
     # Row switch rank 14 <-> 15. Column switch rank 13 <-> random outsider.
     i,ip,jp=lines.T
@@ -268,6 +281,13 @@ def rectangle(net,old,mem,x,prev,m,scores,lines,eps,picks,img,back):
     out=dict(rect_j=j.float(),rect_geometry=cross(close),rect_corr=cross(corr),
              rect_budget=extra.sum(2).float(),rect_n=hidden.sum(1),
              rect_projection=(r.image-twice(x)).abs().masked_fill(~flat[:,None],0).amax((1,2)).reshape(-1,2))
+    ordered=forecast.permute(0,3,1,2)
+    def cov(a,b):return cov_features(ordered[rows,a],ordered[rows,b])
+    four=torch.stack([cov(i,j),cov(ip,j),cov(i,jp),cov(ip,jp)],1)
+    for k,key in enumerate(['u','plug','product']):
+        values=four[:,:,k]
+        out['rect_'+key]=values[:,0]+values[:,3]-values[:,1]-values[:,2]
+        out['raw_'+key]=values
     trace={}
     for name,target,region,first,second in [('now',x,hidden,img,r.image),('late',prev,free,back,l)]:
         images=torch.cat((first[:,:2],second.unflatten(0,(len(x),2))),1)
@@ -287,7 +307,7 @@ def rectangle(net,old,mem,x,prev,m,scores,lines,eps,picks,img,back):
             out[key+'_v']=v
             out[key+'_scale']=.5*(u.abs()+v.abs())
             out[key+'_loss']=values
-            for group in ['geometry','corr']:
+            for group in ['geometry','corr','u','plug','product']:
                 g=out['rect_'+group].sign()
                 out[key+'_'+group]=g*(u-v)
     return out,trace
@@ -404,7 +424,7 @@ def summarize(records,tab):
     def add(key,v):
         for i,x in enumerate(avg(v)):by[i][key]=float(x)
     for k,v in tab.items():
-        if k in ('video','t','lines','rect_budget','rect_projection') or v.ndim>2 or k.endswith('_loss') and k.startswith('rect_'):continue
+        if k.startswith('raw_') or k in ('video','t','lines','rect_budget','rect_projection') or v.ndim>2 or k.endswith('_loss') and k.startswith('rect_'):continue
         if v.ndim==1:add(k,v)
         elif v.shape[1]==1:add(k,v[:,0])
         else:
@@ -468,7 +488,7 @@ def summarize(records,tab):
         v=y-np.average(y,weights=w)
         relation[key]=float(np.sum(w*u*v)/max(1.e-25,np.sqrt(np.sum(w*u*u)*np.sum(w*v*v))))
     groups={}
-    for k in ['geometry','corr']:
+    for k in ['geometry','corr','u','plug','product']:
         v=tab['rect_'+k]
         for sign in [-1,0,1]:
             take=np.sign(v)==sign
@@ -481,6 +501,35 @@ def summarize(records,tab):
                     if a.startswith(('rect_now','rect_late')) and u.ndim==1 and
                     (a.endswith('hidden') or a.endswith('all') or a.endswith('flip'))})
             groups[k+str(sign)]=dict(videos=len(rows),events=int(take.sum()),values=intervals(rows))
+    # Diagnostic partial correlations. No learned score is returned to the policy.
+    features=['geometry','product','plug','u','corr']
+    raw_w=np.repeat(w,4)
+    def co(x,y,v):
+        x=x.astype(float)-np.average(x,weights=v)
+        y=y.astype(float)-np.average(y,weights=v)
+        return float((v*x*y).sum()/max(1.e-40,np.sqrt((v*x*x).sum()*(v*y*y).sum())))
+    raw={k:tab['raw_'+k].flatten() for k in ['u','plug','product']}
+    cov_report=dict(raw_u_plug=co(raw['u'],raw['plug'],raw_w),
+                    raw_u_product=co(raw['u'],raw['product'],raw_w),
+                    negative=float(np.average(raw['u']<0,weights=raw_w)),
+                    raw_mean={k:float(np.average(v,weights=raw_w)) for k,v in raw.items()},
+                    rect_u_plug=co(tab['rect_u'],tab['rect_plug'],w))
+    cov_report['targets']={}
+    for target in ['now_all','now_hidden','late_all','late_hidden']:
+        y=tab['rect_'+target].astype(float)
+        result={}
+        for key in features:
+            x=tab['rect_'+key].astype(float)
+            controls=[v for v in ['geometry','product','plug'] if v!=key]
+            matrix=np.column_stack([np.ones_like(x),*[tab['rect_'+k] for k in controls]])
+            wt=np.sqrt(w)
+            def residual(z):
+                coef=np.linalg.lstsq(matrix*wt[:,None],z*wt,rcond=None)[0]
+                return z-matrix@coef
+            a,b=residual(x),residual(y)
+            result[key]=dict(corr=co(x,y,w),partial=co(a,b,w),controls=controls)
+            add('partial_'+target+'_'+key,a*b)
+        cov_report['targets'][target]=result
     windows={}
     length=np.array([r['frames'] for r in records])
     stage=np.minimum(2,(tab['t']-2)*3//(length[ids]-2))
@@ -493,7 +542,7 @@ def summarize(records,tab):
             rows.append({a:float(tab[a][sel].mean()) for a in
                 ['image_gain','delay_gain','image_move','center_gain','rect_now_hidden','rect_now_hidden_flip']})
         windows[str(p)]=dict(videos=len(rows),events=int(keep.sum()),values=intervals(rows))
-    return dict(intervals=intervals(records),spatial=spatial,within=relation,groups=groups,windows=windows)
+    return dict(intervals=intervals(records),spatial=spatial,within=relation,groups=groups,windows=windows,covariance=cov_report)
 
 
 def atomic(path,**data):
