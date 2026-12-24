@@ -74,7 +74,7 @@ class Dual(nn.Module):
             mu,sd=s.mu,s.sd
             fm=torch.zeros_like(frame)
         else:
-            mu,sd=z.mean(1),z.std(1,unbiased=False)
+            mu,sd=z if isinstance(z,tuple) else (z.mean(1),z.std(1,unbiased=False))
             dm=mu-s.mu if state is not None else torch.zeros_like(mu)
             obs_err=(frame[:,0]-s.mu)*m[:,None] if state is not None else dm
             fm=torch.stack([mu,dm,obs_err,sd],1)
