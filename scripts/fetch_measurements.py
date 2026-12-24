@@ -28,6 +28,8 @@ GROUPS = {"fs": ("OCMR/fs", 165, 74487984424),
 REV = "385b5b783dbbbff87dcc12c7af7a025ae39b5cd1"
 CHUNK = 2**20
 LOCK = threading.Lock()
+S3 = ("ocmr.s3.us-east-2.amazonaws.com", "ocmr.s3-us-east-2.amazonaws.com",
+      "ocmr.s3.amazonaws.com", "ocmr.s3.dualstack.us-east-2.amazonaws.com")
 
 
 @dataclass(frozen=True)
@@ -81,13 +83,16 @@ def transport(ip=None):
 def safe_asset(url):
     p = urlsplit(url)
     if (p.scheme != "https" or p.username or p.password or not p.hostname or
-            p.port not in (None, 443) or not (p.hostname in ("huggingface.co", "ocmr.s3.amazonaws.com")
+            p.port not in (None, 443) or not (p.hostname in S3 or p.hostname == "huggingface.co"
                 or p.hostname.endswith((".hf.co", ".huggingface.co")))):
         raise ValueError("unexpected download host")
     return url
 
 
-def locate(r, bound):
+def locate(r, bound, attempt=0):
+    if r.group == "fs":
+        index = (int(r.file.split("_")[1]) + attempt) % len(S3)
+        return "https://" + S3[index] + "/data/" + r.file
     if r.group != "technion" or not bound:
         return r.source()
     # A public resolver may return a time-limited anonymous CDN address.
@@ -125,7 +130,7 @@ def check(path, r):
     return digest
 
 
-def transfer(session, r, url, path):
+def transfer(session, r, url, path, attempt=0):
     start = path.stat().st_size if path.exists() else 0
     if start > r.size:
         raise ValueError("oversized part")
@@ -156,14 +161,22 @@ def transfer(session, r, url, path):
             if size_header and int(size_header) != r.size - start:
                 raise ValueError("payload size mismatch")
             received = start
-            with path.open("ab" if start else "xb") as f:
-                for part in body.iter_content(CHUNK):
+            then = last = time.monotonic()
+            with path.open("ab" if path.exists() else "xb") as f:
+                for part in body.iter_content(128 * 1024 if r.group == "fs" else CHUNK):
                     if not part:
                         continue
                     if received + len(part) > r.size:
                         raise ValueError("payload too long")
                     f.write(part)
                     received += len(part)
+                    now = time.monotonic()
+                    if r.group == "fs" and now - last >= 90:
+                        kbps = (received-start)/(now-then)/1024
+                        print("BYTES", r.file, received, r.size, round(kbps, 1), "KiB/s", flush=True)
+                        last = now
+                        if received < r.size and kbps < 56 and attempt < 3:
+                            raise RuntimeError("slow_link_resume")
             if received != r.size:
                 raise IOError("short read")
             return
@@ -177,20 +190,17 @@ def one(r, folder, ip, verify_only=False):
         raise ValueError("no symlinks")
     if target.exists() or verify_only:
         return check(target, r)
-    # A zero-length file may have been opened before a previous interrupted GET.
-    if part.is_file() and not part.stat().st_size:
-        part.unlink()
     with transport(ip) as session:
-        for attempt in range(6):
+        for attempt in range(12):
             try:
-                transfer(session, r, locate(r, ip), part)
+                transfer(session, r, locate(r, ip, attempt), part, attempt)
                 break
             except (requests.RequestException, RuntimeError, IOError) as error:
                 if isinstance(error, OSError) and error.errno in (28, 122, 13):
                     raise
                 kind = str(error) if type(error) is RuntimeError else type(error).__name__
                 print("RETRY", r.file, attempt+1, kind, flush=True)
-                if attempt == 5:
+                if attempt == 11:
                     raise RuntimeError("network failed for " + r.file) from None
                 time.sleep(min(2**attempt, 12))
     h = check(part, r)
@@ -218,6 +228,11 @@ def run(args):
                   round(time.monotonic()-start, 2), flush=True)
     # Distinguish unavailable source from an individual interrupted object.
     next_new = next((r for r in items if not (folder / r.file).exists()), None)
+    if group == "fs":
+        # Start independent files immediately, protect each with its own S3 ETag.
+        # Finish the largest files first to avoid a multi-GB straggler.
+        next_new = None
+        items.sort(key=lambda r: (not (folder / (r.file + ".part")).exists(), -r.size))
     if next_new is not None and not args.verify:
         finish(next_new)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -226,7 +241,7 @@ def run(args):
             f.result()
     assert len(done) == len(items)
     receipt = dict(group=group, count=len(done), bytes=sum(r.size for r in items),
-                   sources=[done[r.file] for r in items], table_sha256=file_sha(TABLE))
+                   sources=[done[r.file] for r in records(group)], table_sha256=file_sha(TABLE))
     target = folder / "verified.json"
     temp = folder / (".verified-%d.tmp" % os.getpid())
     with temp.open("x", encoding="utf-8") as f:
@@ -242,7 +257,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("source", choices=tuple(GROUPS))
     p.add_argument("--root", required=True)
-    p.add_argument("--workers", type=int, choices=(1, 2, 3, 4), default=4)
+    p.add_argument("--workers", type=int, choices=(1, 2, 3, 4, 8, 12, 16, 20), default=4)
     p.add_argument("--verify", action="store_true")
     p.add_argument("--bind-v4")
     run(p.parse_args())

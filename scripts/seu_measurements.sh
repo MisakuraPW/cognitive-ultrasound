@@ -24,7 +24,7 @@ case "${1:-}" in
     if [[ $source_name == verify ]]; then
         limits=00:40:00
     else
-        limits=18:00:00
+        limits=24:00:00
     fi
     /usr/bin/sbatch_wrapper --partition="$partition" --nodes=1 --ntasks-per-node=1 --cpus-per-task=2 \
       --time="$limits" --job-name="$name" --chdir="$repo" --output="$dir/$name-%j.log" \
@@ -49,6 +49,8 @@ case "${1:-}" in
         printf '%s\n' \
           '7bb4ae63acc9cae0dad6168843813d8e18bbcd2e11b8eb4440ecffafb0a2d4b5  CAMUS/CAMUS_public.zip' \
           '2490a271ca0f4440a2e3a621e5ab71c9906f3ee57f0acc0d3ecc6380e756fcd1  TED/TED_98_A4C.zip' | sha256sum --check
+    elif [[ $name == fs ]]; then
+        "$python" -B -u "$task" fs --root "$root/datasets" --workers 20
     else
         "$python" -B -u "$task" "$name" --root "$root/datasets" --workers 4
     fi
