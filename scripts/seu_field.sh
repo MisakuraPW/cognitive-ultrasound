@@ -10,7 +10,7 @@ case "$tag" in
     histories-j*|count-j*|law-j*) mode=probe ;;
     choice-s*) mode=choice ;;
     pairs-s*) mode=pairs ;;
-    fresh-s*|carry-s*|detail-s*|direct-s*|through-s*) mode=gpu ;;
+    fresh-s*|carry-s*|detail-s*|direct-s*|through-s*|empirical-s*) mode=gpu ;;
     *) echo "Unknown field arm $tag" >&2; exit 2 ;;
 esac
 case "$mode" in
@@ -47,7 +47,7 @@ case "$1" in
         if [[ $mode == probe ]]; then
             sources=("$base/"*-s[0-9]*-"${tag##*-j}")
             [[ ${#sources[@]} -eq 1 && -f ${sources[0]}/locked.json && -f ${sources[0]}/best.pt ]]
-            [[ $tag != law-* || ${sources[0]##*/} != direct-* ]]
+            [[ $tag != law-* || ( ${sources[0]##*/} != direct-* && ${sources[0]##*/} != empirical-* ) ]]
             if [[ $tag == histories-* ]]; then
                 axes=("$base/"spectrum-*/complete.json)
                 [[ -f ${axes[0]} && -f ${axes[0]%/*}/basis.npz ]]

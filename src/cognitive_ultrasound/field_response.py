@@ -181,6 +181,22 @@ def render_ranks(traces,n):
     return result
 
 
+def member_diagnostics(x,truth,mask):
+    """Both scores on the same unordered, deterministic or stochastic four-tuple."""
+    if x.size(1)!=4:raise ValueError("expected four members")
+    lo,u,v,hi=x.sort(dim=1).values.unbind(1)
+    pair=3*(hi-lo)+(v-u)
+    error=(x-truth[:,None]).abs().mean(1)
+    def avg(z):return mask_mean(z,~mask)
+    fair=avg(error-pair/12)
+    empirical=avg(error-pair/16)
+    return dict(fair_crps=fair,empirical_crps=empirical,
+                gap_exact=avg(pair/48),span=avg(hi-lo),
+                inside=avg(((lo<truth)&(truth<hi)).float()),
+                extremes=avg((x.abs()>=1.5-1.e-6).float().mean(1)),
+                inner_span=avg(v-u),abs_member=avg(error))
+
+
 def metrics_ledger(prior,base,center,post,prev,truth,m):
     x=truth
     p=prior
@@ -331,6 +347,7 @@ def histories(net,x,n,rng,save_series=False,axes=None,bank=None):
                                        acquired,local_update),strict=True):
                 traces[key].append(val)
         row=metrics_ledger(p,base[:,0],ctr[:,0,0],post,before,low,a)
+        row.update(member_diagnostics(post,low,a))
         row.update(location_metrics(a,low,p,base[:,0],no,q))
         replay=z.post[2*b:,:,0].mean(1).view(4,b,*q.shape[1:])
         shared=~(a|alt)
@@ -365,6 +382,8 @@ def histories(net,x,n,rng,save_series=False,axes=None,bank=None):
                      record["step"]-record["drift"]-record["evidence"]-record["cross"]):
             if abs(diff)>1.e-6:
                 raise ArithmeticError("unbalanced posterior change")
+        if abs(record["empirical_crps"]-record["fair_crps"]-record["gap_exact"])>1.e-6:
+            raise ArithmeticError("inconsistent ensemble scores")
         if record["observed_err"]>1.e-7 or record["common"]<net.spec.width-2*net.spec.lines:
             raise ValueError("projection or budget")
     return answer
@@ -392,7 +411,7 @@ def moment_overlap(x):
 
 
 def distribution(net,x,n,rng,save_series=False):
-    if net.flow.variant=="direct":
+    if net.flow.variant in ("direct","empirical"):
         raise ValueError("direct has no conditional warm resampling")
     b=len(n)
     d=net.flow.d

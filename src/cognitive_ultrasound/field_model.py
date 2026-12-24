@@ -85,7 +85,8 @@ class Field(NamedTuple):
 class ConditionalField(nn.Module):
     def __init__(self, variant, spec=FieldSpec()):
         super().__init__()
-        if variant not in VARIANTS:
+        # Only the original five participate in the validation choice.
+        if variant not in VARIANTS and variant!="empirical":
             raise ValueError(variant)
         self.variant = variant
         self.spec = spec
@@ -116,7 +117,7 @@ class ConditionalField(nn.Module):
         H,W = eps.shape[-2:]
         if old is None or self.variant == "fresh":
             u = eps * (.16 if old is None else .12)
-        elif self.variant == "direct":
+        elif self.variant in ("direct","empirical"):
             # Move the old forecast cloud as a set. Every member is used once.
             # There is no new warm noise. An extra CFM training path starts
             # at a uniform member; never target particle k with a teacher k.
@@ -204,18 +205,21 @@ class ConditionalField(nn.Module):
         ctx = (prior,base,ctr,velocity_err)
         return state,ctx
 
-    def score(self,samples,truth):
+    def score(self,samples,truth,empirical=False):
         # Fair-CRPS formula. Its iid correction is not a claim of independence
         # for a deterministically transported or resampled ensemble.
         k = self.spec.particles
-        dispersion = (samples.sort(dim=1).values*self.weights).sum(1)/(k*(k-1))
+        # In the warm deterministic-ensemble diagnostic, score the finite
+        # distribution itself. Its diagonal self-distances contribute zero.
+        dispersion = (samples.sort(dim=1).values*self.weights).sum(1)/(k*(k if empirical else k-1))
         return ((samples - truth[:,None]).abs().mean(1)-dispersion).mean((1,2,3))
 
-    def losses(self,b,ctx,mask,target,has_next):
+    def losses(self,b,ctx,mask,target,has_next,warm=False):
         _,base,ctr,fm = ctx
         error = (ctr-target).square().mean((2,3,4))
         mean = error[:,0]+error[:,1]*has_next
-        crps = self.score(b.post,target[:,0]) + has_next*self.score(b.forecast,target[:,1])
+        emp = warm and self.variant=="empirical"
+        crps = self.score(b.post,target[:,0],emp) + has_next*self.score(b.forecast,target[:,1],emp)
         local = ((base-target[:,0]).square()*(~mask[:,None,None])).mean((1,2,3))
         return torch.stack((fm,mean,crps,local),1)
 

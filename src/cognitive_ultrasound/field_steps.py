@@ -107,7 +107,7 @@ def execute(net,q,old,reader,fit,amp):
                 target=torch.stack((labels[:,:d],ld(x[t+2])[:,:d]),1)
                 belief,s,late,pred,ctx=net.receive(obs,m,old,reader,noise[t],picks[t],
                                                   lag,target,tau[t],nxt)
-                cost=net.flow.losses(belief,ctx,m,target,nxt)
+                cost=net.flow.losses(belief,ctx,m,target,nxt,warm=not init)
                 y=mse(s.image,truth)*spec.correction
                 delay=mse(late,x[t])*spec.correction if lag else y*0.
                 predict=mse(pred,truth) if not init else y*0.

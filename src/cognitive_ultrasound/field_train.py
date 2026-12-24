@@ -218,6 +218,10 @@ def main(out,data,variant,seed):
         acquisition="cold fixed, then history-only learned free 14/112",cold=4,warm=2,
         particles=4,selection="case mean, equal immediate and one-frame delayed PSNR",
         target="measured EchoNet polar images, no teacher")
+    if variant=="empirical":
+        protocol.update(parent="direct",role="conditional ensemble score diagnostic only",
+                        training_score="fair at cold, empirical at warm, both slots",
+                        validation_sharp="always fair for historical comparability")
     sig=hashlib.sha256(json.dumps(protocol,sort_keys=True).encode()).hexdigest()
     job=os.environ.get("SLURM_JOB_ID","local")
     device=dict(name=torch.cuda.get_device_name(),capability=list(torch.cuda.get_device_capability()),
