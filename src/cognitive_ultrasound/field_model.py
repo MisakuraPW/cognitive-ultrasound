@@ -236,7 +236,7 @@ class ColumnPolicy(nn.Module):
                                  nn.Conv1d(48,48,5,padding=2),nn.SiLU(),
                                  nn.Conv1d(48,32,5,padding=2),nn.SiLU(),nn.Conv1d(32,1,1))
 
-    def forward(self,b):
+    def forward(self,b,raw=False):
         x, f = b.post[:,:,0], b.forecast[:,:,0]
         prev,mu = x.mean(1), f.mean(1)
         a, c = x-prev[:,None], f-mu[:,None]
@@ -254,7 +254,8 @@ class ColumnPolicy(nn.Module):
         else:
             bands = feat.reshape(len(x),11,7,h//7,w).mean(3).flatten(1,2)
         log_energy = self.net(torch.cat((bands,(b.age/32)[:,None],self.position.expand(len(x),-1,-1)),1))
-        return log_energy[:,0].float().clamp(-4.,4.)
+        score = log_energy[:,0].float()
+        return score if raw else score.clamp(-4.,4.)
 
     def choose(self,b,perturb=None):
         log_q = self(b)

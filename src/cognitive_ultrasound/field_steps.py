@@ -25,7 +25,7 @@ class Sample(NamedTuple):
     exploration: torch.Tensor
 
 
-def sample(x,remaining,d,seed,fit,temperature=0.,particles=PARTICLES):
+def sample(x,remaining,d,seed,fit,temperature=0.,particles=PARTICLES,probe=False):
     H,W = x.shape[-2]//2,x.shape[-1]
     t,b = len(x)-2,x.shape[1]
     gen = torch.Generator(device=x.device).manual_seed(seed)
@@ -39,6 +39,10 @@ def sample(x,remaining,d,seed,fit,temperature=0.,particles=PARTICLES):
     if d==2:
         # Paired experiments use identical low-channel innovations, indices and clocks.
         eps=torch.cat((eps,torch.randn(eps.shape,device=x.device,generator=gen)),4)
+    if probe and fit:
+        # Extra draws come after all matched stochastic inputs.
+        extra=torch.rand((t,b,W+1),device=x.device,generator=gen)
+        r=torch.cat((r,extra),2)
     return Sample(x,remaining,eps,idx,tau,r)
 
 
@@ -87,7 +91,9 @@ def execute(net,q,old,reader,fit,amp):
         raise ValueError("sample and network dimensions do not match")
     cold=old is None
     steps=len(x)-2
-    metrics=x.new_zeros(len(FIT)) if fit else x.new_zeros(b,len(VAL))
+    stage=getattr(net,"stage",None)
+    records=[]
+    metrics=x.new_zeros(len(stage.fit if stage else FIT)) if fit else x.new_zeros(b,len(stage.val if stage else VAL))
     with torch.set_grad_enabled(fit), torch.autocast(device_type=x.device.type,
             dtype=torch.bfloat16,enabled=amp and fit):
         for t in range(steps):
@@ -98,7 +104,8 @@ def execute(net,q,old,reader,fit,amp):
             if init:
                 m=net.policy.cold_mask.expand(b,-1)
             else:
-                m,score=net.policy.choose(old.truncated(),perturb[t] if fit else None)
+                decide=stage.decide if stage and fit else net.policy.choose
+                m,score=decide(old.truncated(),perturb[t,:,:spec.width] if fit else None)
             # Action first. The simulator exposes only the selected measurements.
             truth=x[t+1]
             obs=masked(truth,m)
@@ -113,6 +120,10 @@ def execute(net,q,old,reader,fit,amp):
                 predict=mse(pred,truth) if not init else y*0.
                 value=(net.policy.supervision(score,ctx[0],labels) if not init else y*0.)
                 values=torch.cat((cost,torch.stack((y,delay,predict,value,live),1)),1)
+                if stage:
+                    if lag:
+                        records.append((old.truncated(),reader.truncated(),m,score))
+                    values=stage.training(values)
                 metrics=metrics+(values*live[:,None]).sum(0)
             else:
                 belief,s,late,pred,ctx=net.receive(obs,m,old,reader,noise[t],picks[t],lag)
@@ -127,6 +138,8 @@ def execute(net,q,old,reader,fit,amp):
                 age=belief.age.mean(1)
                 overlap=(m & reader.mask).float().sum(1) if not init else live*0
                 aux=torch.stack((r0,r1,r2,r3,var,sharp,age,overlap,energy,detail,spread),1)
+                if stage:
+                    aux=torch.cat((aux,stage.geometry(m,belief)),1)
                 metrics=metrics+torch.cat((torch.stack((score0,score_late),1)*live[:,None],
                    aux*valid_warm[:,None],torch.stack((live,valid_warm),1)),1)
             # Only through propagates gradient across belief updates. The
@@ -134,6 +147,8 @@ def execute(net,q,old,reader,fit,amp):
             old=belief if fit and net.flow.variant=="through" else belief.truncated()
             reader=s
         if fit:
+            if stage:
+                metrics=stage.probe(metrics,q,records)
             # Coefficients apply to unnormalised MSE on [-1,1]. Score loss trains
             # only the policy, never the posterior or the reader.
             loss=(metrics[0]+metrics[1]+.1*(metrics[2]+metrics[3])+metrics[4]+metrics[5]+

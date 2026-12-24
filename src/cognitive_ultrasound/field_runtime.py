@@ -69,11 +69,11 @@ def configure_size(net,x,l,micro):
         cold=[]
         warm=[]
         for j in (0,1):
-            q=sample(x[:SPAN+2,:micro],l[:micro],net.flow.d,525+j,fit,.25)
+            q=sample(x[:SPAN+2,:micro],l[:micro],net.flow.d,525+j,fit,.25,probe=hasattr(net,'stage'))
             start=(q,None,None)
             cold.append(start)
             _,b,s=Runner(net,fit,True).eager(*start)
-            w=sample(x[SPAN:2*SPAN+2,:micro],l[:micro]-SPAN,net.flow.d,822+j,fit,.25)
+            w=sample(x[SPAN:2*SPAN+2,:micro],l[:micro]-SPAN,net.flow.d,822+j,fit,.25,probe=hasattr(net,'stage'))
             warm.append((w,b,s))
         net.zero_grad(set_to_none=True)
         torch.cuda.empty_cache()

@@ -56,7 +56,9 @@ def training_epoch(net,opt,run,data,names,lengths,d,seed,e,start,stats,tally,int
         raise ValueError("resume skipped or duplicated a frame")
     n=len(groups)
     net.train()
-    log("TRAIN_EPOCH",epoch=e,start=start,groups=n,explore=soft_noise(e))
+    stage=getattr(net,"stage",None)
+    temperature=1. if stage else soft_noise(e)
+    log("TRAIN_EPOCH",epoch=e,start=start,groups=n,explore=stage.arm if stage else temperature)
     begin=previous=time.monotonic()
     totals=torch.as_tensor(stats,dtype=torch.float64,device=d).clone()
     updates=tally["updates"]
@@ -68,7 +70,7 @@ def training_epoch(net,opt,run,data,names,lengths,d,seed,e,start,stats,tally,int
     for i,x,ls,count in stream(data,"train",names,lengths,groups,start,d):
         states=None
         for t in range(0,len(x)-2,SPAN):
-            q=sample(x[t:t+SPAN+2],ls-t,net.flow.d,input_seed(seed,e,i,t),True,soft_noise(e))
+            q=sample(x[t:t+SPAN+2],ls-t,net.flow.d,input_seed(seed,e,i,t),True,temperature,probe=stage is not None)
             vals,states=run.step(q,states,True)
             totals.add_(vals)
             norm=torch.nn.utils.clip_grad_norm_(params,1.,foreach=True)
@@ -101,11 +103,12 @@ def training_epoch(net,opt,run,data,names,lengths,d,seed,e,start,stats,tally,int
 @torch.no_grad()
 def validate(net,run,data,names,lengths,d):
     net.eval()
+    columns=net.stage.val if hasattr(net,"stage") else VAL
     plan=buckets(lengths["val"],0,0)
     rows=[]
     for i,x,ls,count in stream(data,"val",names,lengths,plan,0,d):
         states=None
-        values=torch.zeros((BATCH,len(VAL)),device=d,dtype=torch.float64)
+        values=torch.zeros((BATCH,len(columns)),device=d,dtype=torch.float64)
         for t in range(0,len(x)-2,SPAN):
             q=sample(x[t:t+SPAN+2],ls-t,net.flow.d,input_seed(71827,0,i,t),False)
             stats,states=run.step(q,states,False)
@@ -119,7 +122,7 @@ def validate(net,run,data,names,lengths,d):
                 raise ValueError("incomplete validation case")
             v[:2]/=v[-2]
             v[2:-2]/=v[-1]
-            rows.append(dict(case=j,**{name:float(x) for name,x in zip(VAL,v,strict=True)
+            rows.append(dict(case=j,**{name:float(x) for name,x in zip(columns,v,strict=True)
                                       if name!="detail_err" or net.flow.d==2}))
     rows.sort(key=lambda r:r["case"])
     if [r["case"] for r in rows]!=list(range(len(names["val"]))):
@@ -150,11 +153,14 @@ def commit_checkpoint(out,net,opt,sig,cal,epoch,start,summary,tally,curve,valida
 
 
 def fit(net,out,d,data,names,lengths,seed,sig):
+    stage=getattr(net,"stage",None)
+    columns=stage.fit if stage else FIT
+    select=stage.choose if stage else choose
     path=out/"latest.pt"
     curve=[]
     updates=0
     epoch,start=1,0
-    summary=[0.]*len(FIT)
+    summary=[0.]*len(columns)
     tally=dict(updates=updates,train_s=0.)
     micro=None
     opt=torch.optim.AdamW(net.parameters(),lr=LR,weight_decay=1.e-4,betas=(.9,.99),fused=True)
@@ -169,7 +175,14 @@ def fit(net,out,d,data,names,lengths,seed,sig):
         summary,tally=cp["summary"],cp["tally"]
         del cp
         log("RESUMED",epoch=epoch,start=start,updates=tally["updates"])
-    if curve and choose(curve)[2]:
+    elif stage and stage.parent:
+        cp=load(stage.parent/"latest.pt")
+        stage.check(cp)
+        net.load_state_dict(cp["net"])
+        opt.load_state_dict(cp["opt"])
+        epoch,curve,tally,micro=cp["epoch"],cp["curve"],cp["tally"],cp["micro"]
+        del cp
+    if curve and select(curve)[2]:
         return curve
     # All calibration images come from train, no optimizer steps, no RNG shared.
     ids=sorted(range(len(names["train"])),key=lambda i:abs(lengths["train"][i]-160))[:BATCH]
@@ -189,16 +202,18 @@ def fit(net,out,d,data,names,lengths,seed,sig):
         value=.5*(m["now_db"]+m["late_db"])
         rec=dict(epoch=e,updates=tally["updates"],train_s=tally["train_s"],val_s=duration,
                  train_frames=int(summary[-1]),val_frames=sum(lengths["val"]),selection=value,
-                 **{"train_"+k:float(x/summary[-1]) for k,x in zip(FIT[:-1],summary[:-1],strict=True)},**m)
+                 **{"train_"+k:float(x/summary[-1]) for k,x in zip(columns[:-1],summary[:-1],strict=True)},**m)
+        if stage:
+            stage.summarize(rec,summary)
         curve.append(rec)
-        best,stale,done=choose(curve)
+        best,stale,done=select(curve)
         if e==best["epoch"]:
             save(out/"best.pt",dict(signature=sig,net=net.state_dict(),epoch=e,selection=value))
             write_rows(out/"validation-best.csv",raw)
         log("EPOCH_END",best=best["epoch"],patience=stale,**rec)
         write_rows(out/"history.csv",curve)
         start=0
-        summary=[0.]*len(FIT)
+        summary=[0.]*len(columns)
         tally=dict(updates=tally["updates"],train_s=0.)
         commit_checkpoint(out,net,opt,sig,cal,e+1,start,summary,tally,curve,True)
         if done:
@@ -206,7 +221,7 @@ def fit(net,out,d,data,names,lengths,seed,sig):
     return curve
 
 
-def main(out,data,variant,seed):
+def main(out,data,variant,seed,stage=None):
     d=configure(seed)
     begin=time.monotonic()
     names,lengths,index=cohort(out,data)
@@ -218,6 +233,8 @@ def main(out,data,variant,seed):
         acquisition="cold fixed, then history-only learned free 14/112",cold=4,warm=2,
         particles=4,selection="case mean, equal immediate and one-frame delayed PSNR",
         target="measured EchoNet polar images, no teacher")
+    if stage:
+        protocol.update(stage.protocol(variant,seed,index))
     if variant=="empirical":
         protocol.update(parent="direct",role="conditional ensemble score diagnostic only",
                         training_score="fair at cold, empirical at warm, both slots",
@@ -233,13 +250,19 @@ def main(out,data,variant,seed):
     write_json(out/f"hardware-{job}.json",device)
     # Convolution weights use channels-last storage, never Conv1d policy weights.
     net=Engine(variant).to(d)
+    if stage:
+        net.stage=stage
+        stage.net=net
     for layer in net.modules():
         if isinstance(layer,torch.nn.Conv2d):
             layer.to(memory_format=torch.channels_last)
     log("BEGIN",config=protocol,signature=sig,device=device,
         parameters=sum(p.numel() for p in net.parameters()))
     curve=fit(net,out,d,data,names,lengths,seed,sig)
-    best=choose(curve)[0]
+    if stage and stage.arm=="warm":
+        stage.release(out,sig,curve)
+        return
+    best=(stage.choose if stage else choose)(curve)[0]
     cp=load(out/"best.pt")
     if cp["signature"]!=sig or cp["epoch"]!=best["epoch"] or cp["selection"]!=best["selection"]:
         raise ValueError("invalid locked weights")
