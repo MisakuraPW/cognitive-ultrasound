@@ -13,7 +13,7 @@ import numpy as np
 
 from .field_mechanism import LINES,W,lock,write_rows,write_json,seed_of
 from .field_controls import image,trace
-from .field_spectrum import cross_energy,spectra,r90,DIMS
+from .field_spectrum import cross_energy,spectra,r90,DIMS,angular_stats
 
 LABELS=("motion","before","integrated","observed","corrected")
 PHASES=("early","middle","late","warm")
@@ -43,7 +43,7 @@ def compress(x):
     return x.reshape(t,7,8,W).mean(2,dtype=np.float64).transpose(1,0,2)
 
 
-def all_moments(x,seed,k):
+def all_moments(x,seed,k,axes=None):
     e,m,*_=trace(x,seed)
     d=compress(np.diff(x,axis=0))
     r=compress(e)
@@ -57,16 +57,24 @@ def all_moments(x,seed,k):
         c=grams(r[:,i:j])
         terms.append(np.stack((grams(d[:,i:j]),c,restricted_second_moment(c,LINES),
                                grams(measured[:,i:j]),grams(proposed[:,i:j]))))
-    return np.stack(terms)
+    raw=np.stack(terms)
+    if axes is None:return raw
+    # Use the same pre-projection and summation order as the first experiment.
+    # An eigenspace boundary late in the spectrum can rotate under roundoff.
+    direct=np.stack((angular_stats(np.diff(x,axis=0),axes)[1],
+                     angular_stats(m[:,None]*e,axes)[1]),axis=1)
+    q=np.eye(W)-axes@axes.transpose(0,2,1)
+    np.testing.assert_allclose(direct,q@raw[:,[0,3]]@q,rtol=1.e-10,atol=2.e-12)
+    return np.concatenate((raw,direct),axis=1)
 
 
 def group(task):
-    src,items,k=task
+    src,items,k,axes=task
     aggregate=None
     frames=0
     for index,name in items:
         x=image(src,"val",name)
-        q=all_moments(x,seed_of(name),k)
+        q=all_moments(x,seed_of(name),k,axes)
         if aggregate is None:
             aggregate=np.zeros((2,*q.shape),dtype=np.float64)
         aggregate[index%2]+=q
@@ -107,7 +115,8 @@ def family(a,b,which):
 
 
 def compute(matrices,axes):
-    a,b=matrices
+    matrices=np.asarray(matrices)
+    a,b=matrices[:,:,:len(LABELS)]
     q=np.eye(W)-axes@axes.transpose(0,2,1)
     ph=[]
     for j in range(len(PHASES)):
@@ -129,7 +138,13 @@ def compute(matrices,axes):
         ph.append(dict(phase=PHASES[j],factor=directional(expected),empirical=directional(observed),
                        total_ratio=float(np.trace(observed,axis1=-1,axis2=-2).sum()/
                                          np.trace(expected,axis1=-1,axis2=-2).sum())))
-    return family(a,b,"raw")+family(q@a@q,q@b@q,"orthogonal"),ph
+    qa,qb=q@a@q,q@b@q
+    if matrices.shape[2]==len(LABELS)+2:
+        for j,v in enumerate((qa,qb)):
+            original=matrices[j,:,len(LABELS):]
+            np.testing.assert_allclose(v[:,[0,3]],original,rtol=1.e-10,atol=2.e-12)
+            v[:,[0,3]]=original
+    return family(a,b,"raw")+family(qa,qb,"orthogonal"),ph
 
 
 def main(out,data,nproc):
@@ -151,7 +166,7 @@ def main(out,data,nproc):
     total=0
     arrays=None
     val=list(enumerate(names["val"]))
-    jobs=[(data,val[i:i+40],k) for i in range(0,len(val),40)]
+    jobs=[(data,val[i:i+20],k,axes) for i in range(0,len(val),20)]
     with ProcessPoolExecutor(nproc) as pool:
         for t,mat in pool.map(group,jobs):
             if arrays is None:arrays=np.zeros_like(mat)
@@ -159,18 +174,22 @@ def main(out,data,nproc):
             total+=t
             print("SUMMED",total,flush=True)
     if total!=reference["val"]["frames"] or len(val)!=500:raise ValueError("coverage")
-    rows,check=compute(arrays/len(val),axes)
+    np.save(out/"pooled-sums.npy",arrays,allow_pickle=False)
+    rows,check=compute(arrays,axes)
+    for r in rows:r["power"]/=len(val)
     prev=json.loads((basis[0].parent/"spectrum.json").read_text())
     table={r["object"]:r for r in prev["profile"]}
+    max_delta=0.
     for r in rows:
         if r["space"]!="orthogonal" or r["source"] not in ("motion","observed"):continue
         key=("truth_" if r["source"]=="motion" else "held_")+r["phase"]
         if r["r90"]!=table[key]["estimated_r90"]:raise ValueError("mismatched history")
         for size in DIMS:
             name=f"general{size}"
+            max_delta=max(max_delta,abs(r[name]-table[key][name]))
             np.testing.assert_allclose(r[name],table[key][name],rtol=1.e-8,atol=1.e-9)
     result=dict(split=digest,source=basis[0].parent.name,reference=mech[0].parent.name,
-                frames=total,cases=len(val),rows=rows,observed=check,kernel=weights,
+                frames=total,cases=len(val),rows=rows,observed=check,kernel=weights,reference_max_delta=max_delta,
                 basis=hashlib.sha256(path.read_bytes()).hexdigest())
     write_rows(out/"spectrum.csv",rows)
     write_json(out/"result.json",result)

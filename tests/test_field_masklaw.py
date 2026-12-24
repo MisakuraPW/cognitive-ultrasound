@@ -34,7 +34,11 @@ class MeasurementSpectrum(unittest.TestCase):
         a=all_moments(v,77,k)
         b=all_moments(v,34,k)
         axes=np.linalg.qr(rng.normal(size=(7,W,2)))[0]
-        rows,scale=compute((a/2,b/2),axes)
+        aa=all_moments(v,77,k,axes)
+        bb=all_moments(v,34,k,axes)
+        np.testing.assert_array_equal(aa[:,:5],a)
+        np.testing.assert_array_equal(bb[:,:5],b)
+        rows,scale=compute((aa/2,bb/2),axes)
         self.assertEqual(len(rows),40)
         for row in rows:
             self.assertLessEqual(row["pooled"],row["r90"])
