@@ -38,6 +38,12 @@ direct 暖帧将上一时刻的预测粒子同时作为两个槽的初始值，�
 
 训练及主评测固定使用 EchoNet 既定测量规格。模型、稀疏读入和单块训练计算接受 `Engine(variant, FieldSpec(height, width, lines, particles, initial))`。空间分辨率、预算、粒子数和首次曝光可显式传入。高度需能沿深度折叠两次。奇数角宽不要求对齐到八组。非默认粒子数须给 `sample` 传同样的 `particles`。只用两个及以上的粒子计算样本方差和样本 CRPS。初帧固定掩膜不用于暖帧。正式作业清单、数据转换和评价仍固定在 EchoNet。改变探头几何、RF 或 k 空间需要定义各自的测量算子与数据划分。
 
+## 共享的更新方向
+
+field-spectrum 对精确后验模型，计算固定动作历史下，运动子空间以外的静态结构协方差在每个时间段减少了多少。它等于相应后验均值修正外积的期望和。若只允许使用每个深度带 r 个线性方向，最优解释能量是该矩阵前 r 个特征值之和。首帧单列。早段为 2–8 帧，中段 9–32 帧，后段 33 帧至结尾。所有视频都有完整三段。真实视频的对应矩阵是图像和读数保持器的角向增量经验二阶矩，两个训练运动方向仅充当坐标系，不把其正交补都称为结构。
+
+先对各自历史取最优方向再汇总，可以给出事后可保留的能量上限。用所有历史的矩阵之和确定共同最优方向，度量共用线性表示的代价。按锁定清单的索引奇偶一分为二，互相用对方拟合的基估计可迁移能量。能量按深度带求和后再取比值。这个方向数指每个深度带允许的角向基宽度，与粒子数、编码器参数量是不同的量。完整输出在 spectrum.json、spectrum.csv、spectrum-cases.csv 与 basis.npz。
+
 ## 训练后统一择型
 
 五个作业各自用每轮验证集成绩锁权重。五个锁都存在后，用相同的卡、同一个进程、同一组验证视频和一组独立于择权时的新随机输入重新裁决架构。运行时交错五种方法的次序，每个方法在每个顺序上出现 100 次。任一版本不能通过图捕获核对，则整个比较统一用 eager。模型用同一套稀疏读数接口运行，先决策再收到实测结果。即时及晚一帧各自在全部验证视频上运行并校验即时输出完全一致。择型代码不打开测试结果，候选模型无需额外训练。
@@ -52,6 +58,7 @@ direct 暖帧将上一时刻的预测粒子同时作为两个槽的初始值，�
 bash scripts/run_seu_casl.sh submit field-mechanism 6126-24C-192G
 bash scripts/run_seu_casl.sh submit field-controls 6126-24C-192G
 bash scripts/run_seu_casl.sh submit field-exact 6126-24C-192G
+bash scripts/run_seu_casl.sh submit field-spectrum 6126-24C-192G
 bash scripts/run_seu_casl.sh submit field-fresh-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-carry-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-detail-s811 gpu_4090D_low

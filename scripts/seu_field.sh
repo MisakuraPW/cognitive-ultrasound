@@ -6,7 +6,7 @@ base="$root/jobs/field"
 repo=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd -P)
 tag=${2:?field task name}
 case "$tag" in
-    mechanism|controls|exact) mode=cpu ;;
+    mechanism|controls|exact|spectrum) mode=cpu ;;
     histories-j*|count-j*|law-j*) mode=probe ;;
     choice-s*) mode=choice ;;
     fresh-s*|carry-s*|detail-s*|direct-s*|through-s*) mode=gpu ;;
