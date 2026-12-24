@@ -1,5 +1,14 @@
 # Project working agreements
 
+## 当前研究默认值（2026-12-24，优先于以下历史任务记录）
+
+- 目标是按期完成 ICML 的动态主动成像研究。用户优先考虑科学完整性和总完成时间。旧批次的小样本、首段截断、短训、最小修改、单卡或顺序提交约定仅用于复核当时的实验，不适用于新批次。保留历史数据、记录和既有工作树。
+- 当前 EchoNet 极坐标主实验默认 6,985 例全片训练、500 例全片逐轮验证、锁权后 500 例全片测试。报告实际病例、帧、更新、种子及训练代价。冒烟仅做程序和吞吐验收，随后直接衔接正式工作。不能把数据子集、短训或单次冒烟当正式结果。
+- 有本次实验授权时，在获准队列内自主按排队、吞吐、资源和抢占情况选择硬件。同一问题多种候选、不同独立方向均可并行提交。训练、验证择权、测试和日志按模型隔离。适合共享资源的短任务可合并分配，保持各自记录与失败隔离。比较速度须同型号、同精度、同边界。低优先级作业保存可验证的轮内断点，先排重再接续。不得为抢位提交同一计算的多个副本。
+- 先做全量无教师基线与信念机制。保持冷帧 4 步、暖帧 2 步、首帧固定位置。等距跳采仅为独立对照，禁止用作本方法的训练轨迹、动作模板、奖励、默认回退或择权依据。CASL 只作历史对照，禁止依赖教师数据和预训练权重。基线定型后才深入主动测量与时序重建，再把方法迁移到 Technion 和 OCMR。跳过 CAMUS/TED 直接泛化。
+
+## 连接指南和历史任务（按各自日期和项目范围生效）
+
 - 东南大学智算平台可使用 `$seu-webssh` 和[后台 WebSSH 指南](docs/seu_webssh_client.md)。已有专用 Edge 时运行 `node scripts/seu_portal/client.cjs session`，按用户请求复用会话提交作业、查询历史及按号读取日志。用户在学校页面完成身份认证。查历史失败的作业先读日志，重新排队需要用户要求。
 
 - Authorized2026-10-29: user requests acceleration code and a unified benchmark only, informed by supplied20261028 research-mainline Word and17-paper local source pack. Reuse existing CASL/JAX/Torch engines and assets; no cloud runs, model training, new innovation experiments, or full paper-only reimplementation this turn. New entry scripts/run_speedbench.sh, docs/speedbench.md. Fixed-observation and own-policy14-line protocols, existing engineering/precision/sampling profiles plus fixed-warm-span coarse16/8/4. Existing trained BF optional; senior original/SeqDiff+ missing assets explicit. Numerical equivalence and baseline adoption never inferred from category or speed/quality plots. Preserve historical identities/results and do not restart closed preparation/dynamic-budget batches.

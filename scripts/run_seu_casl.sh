@@ -7,6 +7,7 @@ root=${CASL_SEU_ROOT:-$HOME/casl}
 usage() {
     printf '%s\n' \
         'Usage:' \
+        '  bash scripts/run_seu_casl.sh submit field-{mechanism,VARIANT-sSEED}[-resume-JOB_ID] partition' \
         '  bash scripts/run_seu_casl.sh submit native-belief[-resume-JOB_ID] partition' \
         '  bash scripts/run_seu_casl.sh submit measurements-{fs,technion,verify} cpu_partition' \
         '  bash scripts/run_seu_casl.sh submit TASK [partition]' \
@@ -38,6 +39,9 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        if [[ $task =~ ^field-(mechanism|[a-z]+-s[1-9][0-9]*)(-resume-([1-9][0-9]*))?$ ]]; then
+            exec bash "$repo/scripts/seu_field.sh" submit "${BASH_REMATCH[1]}" "${3:?supply partition}" "${BASH_REMATCH[3]:-new}"
+        fi
         if [[ $task =~ ^measurements-(fs|technion|verify)$ ]]; then
             exec bash "$repo/scripts/seu_measurements.sh" submit "${BASH_REMATCH[1]}" "${3:?supply CPU partition}"
         fi
