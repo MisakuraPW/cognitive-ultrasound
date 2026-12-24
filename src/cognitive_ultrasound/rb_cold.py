@@ -9,11 +9,12 @@ def sparse_pair(y,m):
 
 
 def interpolate(y,m):
-    grid=torch.arange(112,device=y.device)[None].expand(len(y),-1)
+    width=y.shape[-1]
+    grid=torch.arange(width,device=y.device)[None].expand(len(y),-1)
     a=torch.where(m,grid,-1).cummax(1).values
-    b=torch.where(m,grid,112).flip(1).cummin(1).values.flip(1)
+    b=torch.where(m,grid,width).flip(1).cummin(1).values.flip(1)
     a=torch.where(a<0,b,a)
-    b=torch.where(b>=112,a,b)
+    b=torch.where(b>=width,a,b)
     w=(grid-a)/(b-a).clamp_min(1)
     lo=y.gather(2,a[:,None].expand_as(y))
     hi=y.gather(2,b[:,None].expand_as(y))

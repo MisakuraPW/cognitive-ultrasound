@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 import torch
 
-from .field_model import Field, PARTICLES, H, W, masked, ld
+from .field_model import Field, PARTICLES, LINES, masked, ld
 from .rb_dual import State
 
 FIT = ("velocity","center","crps","local","instant","lag","forecast","risk_head","valid")
@@ -25,11 +25,12 @@ class Sample(NamedTuple):
     exploration: torch.Tensor
 
 
-def sample(x,remaining,d,seed,fit,temperature=0.):
+def sample(x,remaining,d,seed,fit,temperature=0.,particles=PARTICLES):
+    H,W = x.shape[-2]//2,x.shape[-1]
     t,b = len(x)-2,x.shape[1]
     gen = torch.Generator(device=x.device).manual_seed(seed)
-    k = PARTICLES+int(fit)
-    idx = torch.randint(PARTICLES,(t,b,k),device=x.device,generator=gen)
+    k = particles+int(fit)
+    idx = torch.randint(particles,(t,b,k),device=x.device,generator=gen)
     tau = torch.rand((t,b),device=x.device,generator=gen)
     r = torch.rand((t,b,W),device=x.device,generator=gen)
     if fit:
@@ -49,13 +50,14 @@ def db(a,b):
     return 10*torch.log10(4/mse(a,b).clamp_min(1.e-12))
 
 
-def observation_risk(b,ctx,truth,mask):
+def observation_risk(b,ctx,truth,mask,budget=LINES):
+    correction=mask.shape[1]/(mask.shape[1]-budget)
     prior,base,ctr,_=ctx
     x=b.post[:,:,0]
     low=truth[:,0]
     miss=~mask[:,None]
     def missing(y):
-        return (y*miss).mean((1,2))*(8/7)
+        return (y*miss).mean((1,2))*correction
     def err(y):
         return missing((y-low).square())
     risk = [err(prior[:,0]),err(base[:,0]),err(ctr[:,0,0]),err(x.mean(1))]
@@ -63,7 +65,12 @@ def observation_risk(b,ctx,truth,mask):
     width=missing(x.std(1,unbiased=False))
     # Conditional calibration: a correct ensemble should indicate large errors.
     z=x.sort(1).values
-    spread=(3*(z[:,3]-z[:,0])+(z[:,2]-z[:,1]))/12
+    k=x.size(1)
+    if k==4:
+        spread=(3*(z[:,3]-z[:,0])+(z[:,2]-z[:,1]))/12
+    else:
+        weights=2*torch.arange(k,dtype=z.dtype,device=z.device)+1-k
+        spread=(z*weights[None,:,None,None]).sum(1)/(k*(k-1))
     sharp=missing((x-low[:,None]).abs().mean(1)-spread)
     energy=err(ctr[:,0,0])-err(x.mean(1))
     detail=(missing((b.post[:,:,1].mean(1)-truth[:,1]).square())
@@ -75,6 +82,9 @@ def execute(net,q,old,reader,fit,amp):
     x,n,noise,picks,tau,perturb=q
     b=len(n)
     d=net.flow.d
+    spec=net.spec
+    if x.shape[-2:]!=(spec.height,spec.width) or noise.shape[2]!=spec.particles+int(fit):
+        raise ValueError("sample and network dimensions do not match")
     cold=old is None
     steps=len(x)-2
     metrics=x.new_zeros(len(FIT)) if fit else x.new_zeros(b,len(VAL))
@@ -98,8 +108,8 @@ def execute(net,q,old,reader,fit,amp):
                 belief,s,late,pred,ctx=net.receive(obs,m,old,reader,noise[t],picks[t],
                                                   lag,target,tau[t],nxt)
                 cost=net.flow.losses(belief,ctx,m,target,nxt)
-                y=mse(s.image,truth)*(8/7)
-                delay=mse(late,x[t])*(8/7) if lag else y*0.
+                y=mse(s.image,truth)*spec.correction
+                delay=mse(late,x[t])*spec.correction if lag else y*0.
                 predict=mse(pred,truth) if not init else y*0.
                 value=(net.policy.supervision(score,ctx[0],labels) if not init else y*0.)
                 values=torch.cat((cost,torch.stack((y,delay,predict,value,live),1)),1)
@@ -113,7 +123,7 @@ def execute(net,q,old,reader,fit,amp):
                 if lag:
                     score_late = score_late + db(late,x[t])
                 valid_warm=live*0 if init else live
-                r0,r1,r2,r3,var,sharp,energy,detail,spread=observation_risk(belief,ctx,labels,m)
+                r0,r1,r2,r3,var,sharp,energy,detail,spread=observation_risk(belief,ctx,labels,m,spec.lines)
                 age=belief.age.mean(1)
                 overlap=(m & reader.mask).float().sum(1) if not init else live*0
                 aux=torch.stack((r0,r1,r2,r3,var,sharp,age,overlap,energy,detail,spread),1)

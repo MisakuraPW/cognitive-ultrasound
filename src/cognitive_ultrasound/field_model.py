@@ -3,6 +3,7 @@
 The policy sees a posterior and a paired forecast, prior to *any* current read.
 The readout's hidden state is private. No image may feed the acquisition branch.
 """
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import torch
@@ -18,6 +19,44 @@ W = 112
 H = 56
 LINES = 14
 VARIANTS = ("fresh", "carry", "detail", "direct", "through")
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """Dimensions used by the streaming API. The EchoNet trial retains its locked defaults."""
+    height: int = 112
+    width: int = W
+    lines: int = LINES
+    particles: int = PARTICLES
+    initial: tuple[int, ...] | None = None
+
+    def __post_init__(self):
+        if any(type(x) is not int for x in (self.height,self.width,self.lines,self.particles)):
+            raise ValueError("expected integer acquisition dimensions")
+        if self.height < 16 or self.height % 4 or self.width < 2:
+            raise ValueError("two depth folds require height divisible by four, at least 16")
+        if not 0 < self.lines < self.width or self.particles < 2:
+            raise ValueError("need both held-out lines and an ensemble")
+        if self.initial is not None and (len(self.initial)!=self.lines or
+                len(set(self.initial))!=self.lines or
+                any(type(j) is not int or j<0 or j>=self.width for j in self.initial)):
+            raise ValueError("invalid initial measurement")
+
+    @property
+    def bins(self):
+        return self.height//2
+
+    @property
+    def correction(self):
+        return self.width/(self.width-self.lines)
+
+    def first(self):
+        # A fixed first exposure only. This is never used for a subsequent action.
+        m=torch.zeros(1,self.width,dtype=torch.bool)
+        idx=self.initial if self.initial is not None else tuple(
+            i*self.width//self.lines for i in range(self.lines))
+        m[0,list(idx)]=True
+        return m
 
 
 def masked(frame, mask):
@@ -44,14 +83,17 @@ class Field(NamedTuple):
 
 
 class ConditionalField(nn.Module):
-    def __init__(self, variant):
+    def __init__(self, variant, spec=FieldSpec()):
         super().__init__()
         if variant not in VARIANTS:
             raise ValueError(variant)
         self.variant = variant
+        self.spec = spec
+        H = spec.bins
         self.d = d = 2 if variant == "detail" else 1
         self.register_buffer("depth", torch.linspace(-1, 1, H)[None, None, :, None])
-        self.register_buffer("weights", torch.tensor([-3., -1., 1., 3.])[None,:,None,None,None])
+        weights = 2*torch.arange(spec.particles,dtype=torch.float32)+1-spec.particles
+        self.register_buffer("weights", weights[None,:,None,None,None])
         self.kernel = nn.Parameter(torch.tensor(
             [.05, .15, .35, .70, 1., .70, .35, .15, .05]).view(1, 1, 1, 9).repeat(d,1,1,1))
         # measured low/detail, mask, last low/detail, age, depth, cold, prior,
@@ -71,6 +113,7 @@ class ConditionalField(nn.Module):
         Recenter and top up variance to compare conditionally matched marginal
         noise levels. Spatial and temporal dependence is retained in the mixture.
         """
+        H,W = eps.shape[-2:]
         if old is None or self.variant == "fresh":
             u = eps * (.16 if old is None else .12)
         elif self.variant == "direct":
@@ -95,6 +138,7 @@ class ConditionalField(nn.Module):
         return torch.stack((u[:,:,0].masked_fill(mask[:,None,None,None],0.),u[:,:,1]),2)
 
     def prepare(self, y, mask, old):
+        H,W = self.spec.bins, self.spec.width
         m = mask[:,None,None]
         obs = ld(masked(y,mask))
         z = obs[:, :self.d]
@@ -124,6 +168,7 @@ class ConditionalField(nn.Module):
         ctr, cond, prior, base, age, last, obs = self.prepare(y, mask, old)
         src = self.source(eps, indices, old, mask, ctr, target is not None)
         b = len(y)
+        H,W = self.spec.bins, self.spec.width
         k = eps.shape[1] - int(target is not None)
         u = src[:, :k]
         steps = 4 if old is None else 2
@@ -160,8 +205,10 @@ class ConditionalField(nn.Module):
         return state,ctx
 
     def score(self,samples,truth):
-        # Fair sample CRPS, evaluated separately on the two time marginals.
-        dispersion = (samples.sort(dim=1).values*self.weights).sum(1)/12.
+        # Fair-CRPS formula. Its iid correction is not a claim of independence
+        # for a deterministically transported or resampled ensemble.
+        k = self.spec.particles
+        dispersion = (samples.sort(dim=1).values*self.weights).sum(1)/(k*(k-1))
         return ((samples - truth[:,None]).abs().mean(1)-dispersion).mean((1,2,3))
 
     def losses(self,b,ctx,mask,target,has_next):
@@ -174,10 +221,12 @@ class ConditionalField(nn.Module):
 
 
 class ColumnPolicy(nn.Module):
-    """Predict pre-observation innovation energy; all 112 columns compete freely."""
-    def __init__(self):
+    """Predict pre-observation innovation energy; all columns compete freely."""
+    def __init__(self,spec=FieldSpec()):
         super().__init__()
-        self.register_buffer("cold_mask",torch.arange(W)[None] % 8 == 0)
+        self.spec = spec
+        W = spec.width
+        self.register_buffer("cold_mask",spec.first())
         self.register_buffer("position",torch.linspace(-1,1,W)[None,None,:])
         self.net = nn.Sequential(nn.Conv1d(7*11+2,48,1), nn.SiLU(),
                                  nn.Conv1d(48,48,5,padding=2),nn.SiLU(),
@@ -195,14 +244,18 @@ class ColumnPolicy(nn.Module):
         feat = torch.stack((mu,prev,mu-prev,c.square().mean(1).sqrt(),(f-x).std(1,unbiased=False),
                             paired*10, angular*10,b.last[:,0],(mu-b.last[:,0]).abs(),
                             b.last[:,1].abs(),high),1)
-        bands = feat.reshape(len(x),11,7,8,W).mean(3).flatten(1,2)
+        h,w=feat.shape[-2:]
+        if h%7:
+            bands = F.adaptive_avg_pool2d(feat,(7,w)).flatten(1,2)
+        else:
+            bands = feat.reshape(len(x),11,7,h//7,w).mean(3).flatten(1,2)
         log_energy = self.net(torch.cat((bands,(b.age/32)[:,None],self.position.expand(len(x),-1,-1)),1))
         return log_energy[:,0].float().clamp(-4.,4.)
 
     def choose(self,b,perturb=None):
         log_q = self(b)
         ranked = log_q if perturb is None else log_q + perturb
-        ix = ranked.topk(LINES,dim=1,sorted=False).indices
+        ix = ranked.topk(self.spec.lines,dim=1,sorted=False).indices
         m = torch.zeros_like(log_q,dtype=torch.bool).scatter_(1,ix,True)
         return m,log_q
 
@@ -215,11 +268,12 @@ class ColumnPolicy(nn.Module):
 
 
 class Engine(nn.Module):
-    def __init__(self,variant):
+    def __init__(self,variant,spec=FieldSpec()):
         super().__init__()
-        self.policy = ColumnPolicy()
-        self.reader = Dual("predict")
-        self.flow = ConditionalField(variant)
+        self.spec=spec
+        self.policy = ColumnPolicy(spec)
+        self.reader = Dual("predict",depth_bins=spec.bins)
+        self.flow = ConditionalField(variant,spec)
 
     def receive(self, y, mask, old, memory, eps, indices, delayed,
                 target=None, tau=None, has_next=None):

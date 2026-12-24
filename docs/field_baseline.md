@@ -34,6 +34,10 @@ direct 暖帧将上一时刻的预测粒子同时作为两个槽的初始值，�
 - 测试使用 sparse-stream-v1，同一随机种子独立跑两种时限。即时与晚一帧的选线和即时输出必须完全一致，首尾帧原样显示。计时包含决策同步、读取指定列、更新和读出，不含 HDF5 读取、模型初始化、预热、指标计算和物理发射等待。报告冷帧、第一次暖帧、稳态均值及分位数、FPS、全图和未测区指标，逐例保存 PSNR、SSIM、MAE、时序误差及实际选线轨迹。已实测列必须零误差。
 - 用 Git 发布的快照隔离运行。每次训练组间保存最近断点，记录已完成的完整视频组、权重、优化器状态、数据次序、随机种子和验证历史。恢复时按相同版本、批次和显式随机输入接续。同一物理卡上的逐位可重复性需要另外核对。测试按视频恢复，不能混写不同设备和后端的计时。
 
+## 测量规格与历史对照
+
+训练及主评测固定使用 EchoNet 既定测量规格。模型、稀疏读入和单块训练计算接受 `Engine(variant, FieldSpec(height, width, lines, particles, initial))`。空间分辨率、预算、粒子数和首次曝光可显式传入。高度需能沿深度折叠两次。奇数角宽不要求对齐到八组。非默认粒子数须给 `sample` 传同样的 `particles`。只用两个及以上的粒子计算样本方差和样本 CRPS。初帧固定掩膜不用于暖帧。正式作业清单、数据转换和评价仍固定在 EchoNet。改变探头几何、RF 或 k 空间需要定义各自的测量算子与数据划分。
+
 ## 平台入口
 
 先核对 Git 提交、学校历史和现有队列。在学校仓库按资源选择允许分区，每个名称只提交一次。
@@ -41,6 +45,7 @@ direct 暖帧将上一时刻的预测粒子同时作为两个槽的初始值，�
 ~~~bash
 bash scripts/run_seu_casl.sh submit field-mechanism 6126-24C-192G
 bash scripts/run_seu_casl.sh submit field-controls 6126-24C-192G
+bash scripts/run_seu_casl.sh submit field-exact 6126-24C-192G
 bash scripts/run_seu_casl.sh submit field-fresh-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-carry-s811 gpu_4090D_low
 bash scripts/run_seu_casl.sh submit field-detail-s811 gpu_4090D_low

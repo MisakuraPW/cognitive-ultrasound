@@ -23,11 +23,11 @@ class State(NamedTuple):
 
 
 class Dual(nn.Module):
-    def __init__(self,mode):
+    def __init__(self,mode,depth_bins=56):
         super().__init__()
         if mode not in ("carry","predict","w"):raise ValueError(mode)
         self.mode=mode
-        self.register_buffer("depth",torch.linspace(-1,1,56)[None,None,:,None])
+        self.register_buffer("depth",torch.linspace(-1,1,depth_bins)[None,None,:,None])
         # Pre-measurement input: private state, previous image, old FM, last
         # observations, age and depth. No argument for y_t, M_t or posterior_t.
         self.forecast=nn.Sequential(nn.Conv2d(24,24,3,padding=1),nn.SiLU(),
@@ -45,18 +45,19 @@ class Dual(nn.Module):
 
     def predict(self,s):
         b=len(s.image)
-        pos=self.depth.expand(b,1,56,112)
+        pos=self.depth.expand(b,1,-1,s.image.size(-1))
         feat=torch.cat([s.h,ld(s.image),s.mu[:,None],s.sd[:,None],s.last,
                         (s.age/32)[:,None,None].expand_as(pos),pos],1)
         return merge((ld(s.image)+self.forecast(feat)).clamp(-1.5,1.5))
 
     def forward(self,y,m,z,state=None,delayed=True):
         b=len(y)
-        pos=self.depth.expand(b,1,56,112)
+        h,w=y.size(-2)//2,y.size(-1)
+        pos=self.depth.expand(b,1,h,w)
         if state is None:
-            blank=y.new_zeros(b,56,112)
-            s=State(y.new_zeros(b,8,56,112),y.new_zeros(b,2,56,112),
-                    y.new_full((b,112),32.),y.new_zeros(b,16,56,112),
+            blank=y.new_zeros(b,h,w)
+            s=State(y.new_zeros(b,8,h,w),y.new_zeros(b,2,h,w),
+                    y.new_full((b,w),32.),y.new_zeros(b,16,h,w),
                     torch.zeros_like(y),blank,blank,torch.zeros_like(y),torch.zeros_like(m))
             pred=torch.zeros_like(y)
         else:
@@ -79,7 +80,7 @@ class Dual(nn.Module):
             fm=torch.stack([mu,dm,obs_err,sd],1)
         fine=self.inp(torch.cat([s.history,frame,pos,s.last,field(s.age/32),dist,
                                  fm,ld(base),nu,ld(s.image),s.h],1))
-        features=fine+F.interpolate(self.up(self.down(fine)),size=(56,112),mode="bilinear",align_corners=False)
+        features=fine+F.interpolate(self.up(self.down(fine)),size=(h,w),mode="bilinear",align_corners=False)
         gate,value=self.cell(torch.cat([features,s.h],1)).chunk(2,1)
         h=s.h+gate.sigmoid()*(value.tanh()-s.h)
         proposal=(.85*ld(base)+self.now(torch.cat([features,h],1))).clamp(-1.5,1.5)

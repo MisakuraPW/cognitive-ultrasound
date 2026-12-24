@@ -24,9 +24,10 @@ def association(prior,innovation,mask):
 
 
 def distances(mask):
-    pos=torch.arange(112,device=mask.device)[None]
-    a=torch.where(mask,pos,-112).cummax(-1).values
-    b=torch.where(mask,pos,224).flip(-1).cummin(-1).values.flip(-1)
+    width=mask.shape[-1]
+    pos=torch.arange(width,device=mask.device)[None]
+    a=torch.where(mask,pos,-width).cummax(-1).values
+    b=torch.where(mask,pos,2*width).flip(-1).cummin(-1).values.flip(-1)
     return torch.minimum(pos-a,b-pos).float().clamp_max(12)/12
 
 

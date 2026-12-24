@@ -19,10 +19,11 @@ class Online:
     def __init__(self,net,device,capture=False):
         self.net=net
         self.d=device
-        self.y=torch.zeros(1,W,W,device=device)
+        self.spec=spec=net.spec
+        self.y=torch.zeros(1,spec.height,spec.width,device=device)
         self.m=net.policy.cold_mask.clone()
-        self.eps=torch.zeros(1,PARTICLES,2,net.flow.d,H,W,device=device)
-        self.picks=torch.zeros(1,PARTICLES,device=device,dtype=torch.long)
+        self.eps=torch.zeros(1,spec.particles,2,net.flow.d,spec.bins,spec.width,device=device)
+        self.picks=torch.zeros(1,spec.particles,device=device,dtype=torch.long)
         self.graphs={}
         self.t=self.pending=None
         b,s,*_=net.receive(self.y,self.m,None,None,self.eps,self.picks,False)
@@ -69,18 +70,18 @@ class Online:
         else:
             self.select()
         self.pending=self.m[0].cpu().nonzero().flatten()
-        if len(self.pending)!=LINES:
+        if len(self.pending)!=self.spec.lines:
             raise RuntimeError("invalid budget")
         return self.pending.clone()
 
     def receive(self,ix,values):
         if self.pending is None or not torch.equal(self.pending,ix):
             raise RuntimeError("unplanned measurement")
-        if values.dtype!=torch.float32 or values.shape!=(LINES,W) or not torch.isfinite(values).all():
+        if values.dtype!=torch.float32 or values.shape!=(self.spec.lines,self.spec.height) or not torch.isfinite(values).all():
             raise ValueError("invalid sparse data")
         self.y.zero_()
         self.y[0].index_copy_(1,ix.to(self.d),values.T)
-        self.picks.random_(0,PARTICLES,generator=self.rng)
+        self.picks.random_(0,self.spec.particles,generator=self.rng)
         self.eps[:,:,:,0].normal_(generator=self.rng)
         if self.hi is not None:
             self.eps[:,:,:,1].normal_(generator=self.hi)
