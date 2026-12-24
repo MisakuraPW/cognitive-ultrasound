@@ -10,7 +10,7 @@ case "$tag" in
     fresh-s*|carry-s*|detail-s*) mode=gpu ;;
     *) echo "Unknown field arm $tag" >&2; exit 2 ;;
 esac
-[[ $tag == mechanism || $tag =~ ^[a-z]+-s[1-9][0-9]{0,8}$ ]]
+[[ $mode == cpu || $tag =~ ^[a-z]+-s[1-9][0-9]{0,8}$ ]]
 job="field-$tag"
 case "$1" in
     submit)
