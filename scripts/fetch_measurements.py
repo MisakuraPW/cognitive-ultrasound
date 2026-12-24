@@ -124,6 +124,20 @@ def check(path, r):
             raise ValueError("empty HDF5")
         if r.group == "fs" and ("dataset" not in f or "data" not in f["dataset"]):
             raise ValueError("unexpected ISMRMRD hierarchy")
+    if r.group == 'fs' and '-' in r.tag:
+        # Reproduce the official S3 multipart identifier as a transfer check.
+        # SHA-256 is kept separately as a portable checksum for the local file.
+        sha = hashlib.sha256()
+        compound = hashlib.md5(usedforsecurity=False)
+        n = 0
+        with path.open('rb') as f:
+            for data in iter(lambda: f.read(S3_PART), b''):
+                sha.update(data)
+                compound.update(hashlib.md5(data, usedforsecurity=False).digest())
+                n += 1
+        if "%s-%d" % (compound.hexdigest(), n) != r.tag:
+            raise ValueError("S3 multipart content mismatch: " + r.file)
+        return sha.hexdigest()
     digest = file_sha(path)
     if r.group == "technion" and digest != r.tag:
         raise ValueError("SHA-256 mismatch")
@@ -210,6 +224,195 @@ def one(r, folder, ip, verify_only=False):
     return h
 
 
+# Sampled via S3 HeadObject(partNumber=1). The 165 published full-sampling objects
+# have this multipart chunk length, which differs from 16 MiB.
+S3_PART = 17_179_870
+
+
+def piece_path(folder, r, start):
+    return folder / (r.file + ".%012d.range" % start)
+
+
+def checked_size(path, limit):
+    if path.is_symlink():
+        raise ValueError("unexpected symlink")
+    if not path.exists():
+        return 0
+    size = path.stat().st_size
+    if not path.is_file() or size > limit:
+        raise ValueError("invalid part: " + path.name)
+    return size
+
+
+def range_jobs(folder, r, prefix):
+    # A previous whole-object job can have stopped at an arbitrary byte.
+    # Keep the prefix intact until the final assembled object passes validation.
+    expected = (r.size + S3_PART - 1) // S3_PART
+    if expected != int(r.tag.rsplit("-", 1)[1]):
+        raise ValueError("unexpected multipart layout")
+    start = prefix
+    while start < r.size:
+        end = min((1 + start // S3_PART) * S3_PART, r.size)
+        yield (r, start, end, piece_path(folder, r, start))
+        start = end
+
+
+def s3_piece(session, r, first, end, path, url, add_bytes, attempt):
+    pos = first + checked_size(path, end-first)
+    if pos == end:
+        return
+    headers = {"If-Match": '"' + r.tag + '"', "Range": "bytes=%d-%d" % (pos, end-1)}
+    with session.get(safe_asset(url), headers=headers, stream=True, timeout=(12, 48),
+                     allow_redirects=False) as body:
+        if body.status_code != 206:
+            raise RuntimeError("S3_GET_%d" % body.status_code)
+        if body.headers.get("ETag", "").strip('"') != r.tag:
+            raise ValueError("unexpected S3 ETag")
+        if body.headers.get("Content-Range") != "bytes %d-%d/%d" % (pos, end-1, r.size):
+            raise ValueError("unexpected range")
+        if int(body.headers.get("Content-Length", -1)) != end-pos:
+            raise ValueError("unexpected length")
+        start = time.monotonic()
+        count = 0
+        with path.open("ab" if path.exists() else "xb") as f:
+            for data in body.iter_content(128 * 1024):
+                if not data:
+                    continue
+                if pos + count + len(data) > end:
+                    raise ValueError("oversized segment")
+                f.write(data)
+                count += len(data)
+                add_bytes(len(data))
+                seconds = time.monotonic() - start
+                if (attempt < 3 and seconds >= 80 and pos+count < end
+                        and count < 14*1024*seconds):
+                    raise RuntimeError("slow_range")
+        if pos+count != end:
+            raise IOError("short range")
+
+
+def assemble_fs(folder, r, prefix, jobs):
+    import os
+    import shutil
+    target = folder / r.file
+    scratch = folder / (r.file + ".assembling")
+    old = folder / (r.file + ".part")
+    if target.exists() or target.is_symlink() or scratch.is_symlink() or old.is_symlink():
+        raise ValueError("unexpected target")
+    files = [(old, prefix)] if old.exists() else []
+    files.extend((p, end-start) for _, start, end, p in jobs)
+    with scratch.open("wb") as out:
+        for p, n in files:
+            if checked_size(p, n) != n:
+                raise ValueError("incomplete piece")
+            with p.open("rb") as inp:
+                shutil.copyfileobj(inp, out, 1024*1024)
+        out.flush()
+        os.fsync(out.fileno())
+    digest = check(scratch, r)
+    scratch.rename(target)
+    # Only discard known transfer fragments once the corresponding final
+    # object is readable and matches the published multipart ETag.
+    for p, _ in files:
+        p.unlink()
+    return digest
+
+
+def fs_ranges(folder, items, ip, workers, register):
+    from concurrent.futures import FIRST_COMPLETED, wait
+    prefix, chunks, remaining = {}, {}, {}
+    tls = threading.local()
+    clock = time.monotonic()
+    count = [0]
+    total = sum(r.size for r in items)
+    failures = []
+    def add(n):
+        with LOCK:
+            count[0] += n
+    def fetch(job):
+        r, first, end, path = job
+        if not hasattr(tls, "session"):
+            tls.session = transport(ip)
+        for attempt in range(12):
+            try:
+                url = locate(r, ip, attempt + first // S3_PART)
+                s3_piece(tls.session, *job, url, add, attempt)
+                return r
+            except (requests.RequestException, RuntimeError, IOError) as exc:
+                if isinstance(exc, OSError) and exc.errno in (28, 122, 13):
+                    raise
+                reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+                print("RETRY_RANGE", r.file, first, attempt+1, reason, flush=True)
+                if attempt == 11:
+                    raise RuntimeError("retries exhausted") from None
+                time.sleep(min(2**attempt, 10))
+    by_size = sorted(items, key=lambda r: -r.size)
+    # Confirm a small object early, then distribute each set of workers
+    # across multiple large files. One stalled download cannot block the queue.
+    ordered = [by_size[-1]] + by_size[:-1]
+    for r in ordered:
+        target = folder / r.file
+        if target.is_symlink():
+            raise ValueError("unexpected target")
+        if target.exists():
+            register(r, check(target, r))
+            add(r.size)
+            continue
+        previous = checked_size(folder / (r.file + ".part"), r.size)
+        prefix[r] = previous
+        add(previous)
+        chunks[r] = list(range_jobs(folder, r, previous))
+        for _, first, end, path in chunks[r]:
+            add(checked_size(path, end-first))
+        remaining[r] = len(chunks[r])
+        if not remaining[r]:
+            register(r, assemble_fs(folder, r, previous, chunks[r]))
+    initial = count[0]
+    def jobs():
+        # Round robin across objects with a small extra lane for the first one.
+        active = [iter(chunks[r]) for r in ordered if chunks.get(r)]
+        while active:
+            group = active[:10]
+            for it in group:
+                v = next(it, None)
+                if v is None:
+                    active.remove(it)
+                else:
+                    yield v
+    def report():
+        n = count[0]; dt = max(0.01, time.monotonic()-clock)
+        print("RANGE_PROGRESS", n, total, round((n-initial)/dt/1048576, 3), "MiB/s", round(dt, 1),
+              "seconds", len(failures), "failed", flush=True)
+    report()
+    last = time.monotonic()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        queue = {pool.submit(fetch, job): job for job in jobs()}
+        while queue:
+            finished, _ = wait(queue, timeout=30, return_when=FIRST_COMPLETED)
+            for f in finished:
+                job = queue.pop(f)
+                try:
+                    r = f.result()
+                except Exception as exc:
+                    failures.append(job)
+                    print("RANGE_ERROR", job[0].file, job[1], type(exc).__name__, flush=True)
+                    if len(failures) > 12:
+                        for task in queue:
+                            task.cancel()
+                        raise
+                    continue
+                remaining[r] -= 1
+                if not remaining[r]:
+                    register(r, assemble_fs(folder, r, prefix[r], chunks[r]))
+            if time.monotonic()-last >= 55:
+                report()
+                last = time.monotonic()
+    report()
+    if failures or count[0] != total:
+        raise IOError("resume incomplete ranges")
+
+
+
 def run(args):
     group, root = args.source, Path(args.root).resolve()
     folder = root / GROUPS[group][0]
@@ -220,25 +423,24 @@ def run(args):
     start = time.monotonic()
     done = {}
     print("BEGIN", group, len(items), args.workers, "verify" if args.verify else "fetch", flush=True)
-    def finish(r):
-        digest = one(r, folder, args.bind_v4, args.verify)
+    def register(r, digest):
         with LOCK:
             done[r.file] = dict(file=r.file, size=r.size, sha256=digest, source_tag=r.tag)
             print("OK", len(done), len(items), r.file, sum(i['size'] for i in done.values()),
                   round(time.monotonic()-start, 2), flush=True)
+    def finish(r):
+        register(r, one(r, folder, args.bind_v4, args.verify))
     # Distinguish unavailable source from an individual interrupted object.
     next_new = next((r for r in items if not (folder / r.file).exists()), None)
-    if group == "fs":
-        # Start independent files immediately, protect each with its own S3 ETag.
-        # Finish the largest files first to avoid a multi-GB straggler.
-        next_new = None
-        items.sort(key=lambda r: (not (folder / (r.file + ".part")).exists(), -r.size))
-    if next_new is not None and not args.verify:
-        finish(next_new)
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        pending = [pool.submit(finish, r) for r in items if r is not next_new or args.verify]
-        for f in as_completed(pending):
-            f.result()
+    if group == "fs" and not args.verify:
+        fs_ranges(folder, items, args.bind_v4, args.workers, register)
+    else:
+        if next_new is not None and not args.verify:
+            finish(next_new)
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            pending = [pool.submit(finish, r) for r in items if r is not next_new or args.verify]
+            for f in as_completed(pending):
+                f.result()
     assert len(done) == len(items)
     receipt = dict(group=group, count=len(done), bytes=sum(r.size for r in items),
                    sources=[done[r.file] for r in records(group)], table_sha256=file_sha(TABLE))
@@ -257,7 +459,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("source", choices=tuple(GROUPS))
     p.add_argument("--root", required=True)
-    p.add_argument("--workers", type=int, choices=(1, 2, 3, 4, 8, 12, 16, 20), default=4)
+    p.add_argument("--workers", type=int, choices=(1, 2, 3, 4, 8, 12, 16, 20, 32, 48), default=4)
     p.add_argument("--verify", action="store_true")
     p.add_argument("--bind-v4")
     run(p.parse_args())

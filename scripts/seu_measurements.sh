@@ -50,7 +50,7 @@ case "${1:-}" in
           '7bb4ae63acc9cae0dad6168843813d8e18bbcd2e11b8eb4440ecffafb0a2d4b5  CAMUS/CAMUS_public.zip' \
           '2490a271ca0f4440a2e3a621e5ab71c9906f3ee57f0acc0d3ecc6380e756fcd1  TED/TED_98_A4C.zip' | sha256sum --check
     elif [[ $name == fs ]]; then
-        "$python" -B -u "$task" fs --root "$root/datasets" --workers 20
+        "$python" -B -u "$task" fs --root "$root/datasets" --workers 48
     else
         "$python" -B -u "$task" "$name" --root "$root/datasets" --workers 4
     fi
