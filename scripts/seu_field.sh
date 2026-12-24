@@ -6,7 +6,7 @@ base="$root/jobs/field"
 repo=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd -P)
 tag=${2:?field task name}
 case "$tag" in
-    mechanism) mode=cpu ;;
+    mechanism|controls) mode=cpu ;;
     fresh-s*|carry-s*|detail-s*) mode=gpu ;;
     *) echo "Unknown field arm $tag" >&2; exit 2 ;;
 esac
@@ -81,7 +81,7 @@ case "$1" in
         echo "FIELD_RUN job=$SLURM_JOB_ID rev=$rev data=$data output=$out"
         py="$root/envs/fast-belief/bin/python"
         if [[ $mode == cpu ]]; then
-            exec env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_mechanism \
+            exec env -u LD_LIBRARY_PATH "$py" -u -m "cognitive_ultrasound.field_$tag" \
                 "$out" "$data" "$SLURM_CPUS_PER_TASK"
         fi
         nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
