@@ -31,6 +31,10 @@ case "$1" in
             sources=("$base/"*-s[0-9]*-"${tag##*-j}")
             [[ ${#sources[@]} -eq 1 && -f ${sources[0]}/locked.json && -f ${sources[0]}/best.pt ]]
             [[ $tag != law-* || ${sources[0]##*/} != direct-* ]]
+            if [[ $tag == histories-* ]]; then
+                axes=("$base/"spectrum-*/complete.json)
+                [[ -f ${axes[0]} && -f ${axes[0]%/*}/basis.npz ]]
+            fi
         fi
         case "$mode:$partition" in
             choice:gpu_4090D_low|choice:gpu-L20|choice:gpu-A6000|choice:gpuB)

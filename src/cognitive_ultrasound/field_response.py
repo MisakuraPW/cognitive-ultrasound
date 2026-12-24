@@ -28,6 +28,51 @@ FIXED=(2,4,8,16,32,64,128)
 PROBES=("histories","count","law")
 
 
+def reference_angles(source,index):
+    """Frozen angular coordinates from the training fold. Never fitted on a measured trial."""
+    file=source/"basis.npz"
+    if not file.is_file() or not (source/"complete.json").is_file():
+        raise ValueError("complete the angular reference on the training cohort")
+    with np.load(file,allow_pickle=False) as f:
+        U,signature=f["axes"],str(f["signature"])
+    if (signature!=index or U.shape!=(7,112,2) or
+            not np.allclose(U.transpose(0,2,1)@U,np.eye(2),atol=1.e-8,rtol=1.e-8)):
+        raise ValueError("wrong motion reference")
+    return U
+
+
+def radial_profile(trace,U):
+    """First 7, next 24 and later warm increments; orthogonal is not synonymous with static."""
+    from .field_spectrum import angular_stats
+    ans={}
+    for name,data in trace.items():
+        values,matrices=angular_stats(data,U)
+        ans.update({name+"_"+k:v for k,v in values.items()})
+        # A common set of r slots per depth band. An oracle for this single history.
+        e=np.linalg.eigvalsh(matrices[-1])[:,::-1].clip(min=0.).sum(0)
+        if e.sum()>1.e-20:
+            ans[name+"_orth_r90"]=int(1+(np.cumsum(e)<.9*e.sum()).sum())
+        else:
+            ans[name+"_orth_r90"]=0
+    return ans
+
+
+def location_metrics(mask,truth,prior,base,without,full):
+    """Per-frame contributions. Divide by the matching mass only after averaging.
+
+    An absent distance band contributes no mass and no squared error. Supports
+    differ across strategies. These are conditional descriptions only.
+    """
+    from .rb_multiscale import distances
+    px=(12*distances(mask)).round()
+    hits=torch.stack([px==1,px==2,px==3,(px>=4)&(px<=5),(px>=6)&(px<=8),px>=9],1).float()
+    e=torch.stack([(truth-q).square().mean(1) for q in (prior,base,without,full)],-1)
+    scale=mask.size(1)
+    values=torch.cat([hits.mean(2,keepdim=True),hits@e/scale],-1)
+    return {f"distance_{i}_{k}":values[:,j,r] for j,i in enumerate((1,2,3,4,6,9))
+            for r,k in enumerate(("mass","prior","local","zero","after"))}
+
+
 def select(b,sub):
     return Field(*(v[sub] for v in b))
 
@@ -141,7 +186,7 @@ def outcome(net,x,n,rng,save_series=False):
     return pack(values,row,n,(),save_series,all_frames=("now_","late_","observed_"))
 
 
-def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=()):
+def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=(),axes=None):
     x=torch.stack(values).double().cpu().numpy()
     if not np.isfinite(x).all():
         raise FloatingPointError("nonfinite response")
@@ -159,7 +204,10 @@ def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=()):
             end=size-int(name.startswith(next_frame))
             row[name]=float(vals[begin:end,p].mean())
         if trace:
-            row.update(render_ranks({k:v[:,j] for k,v in seqs.items()},size-1))
+            paths={k:v[:size-1,j] for k,v in seqs.items()}
+            row.update(render_ranks(paths,size-1))
+            if axes is not None:
+                row.update(radial_profile(paths,axes))
             for section,subset in (("start",slice(1,17)),("end",slice(-16,None))):
                 for key in ("prior","after","update","defect","history","seed","interaction",
                             "forecast_error","age","never","motion","variance","same"):
@@ -170,7 +218,7 @@ def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=()):
         rows.append(row)
     return rows
 
-def histories(net,x,n,rng,save_series=False):
+def histories(net,x,n,rng,save_series=False,axes=None):
     """Two endogenous paths plus a crossed replay; same noise inside each pair.
 
     At every frame the actions of paths A and B come from their own previous
@@ -226,6 +274,7 @@ def histories(net,x,n,rng,save_series=False):
                                        post.std(1,unbiased=False)-sd),strict=True):
                 traces[key].append(val)
         row=metrics_ledger(p,base[:,0],ctr[:,0,0],post,before,low,a)
+        row.update(location_metrics(a,low,p,base[:,0],no,q))
         replay=z.post[2*b:,:,0].mean(1).view(4,b,*q.shape[1:])
         shared=~(a|alt)
         fitted=split_energy(replay,shared)
@@ -252,7 +301,7 @@ def histories(net,x,n,rng,save_series=False):
                    action_gap=mask_mean((q-z.post[b:2*b,:,0].mean(1)).square(),shared))
         values.append(torch.stack(list(row.values()),-1))
         old=z
-    answer=pack(values,row,n,traces,save_series)
+    answer=pack(values,row,n,traces,save_series,axes=axes)
     for record in answer:
         for diff in (record["after"]-record["prior"]+record["update"]+record["defect"],
                      record["after"]-record["zero_mse"]+record["change"]+record["conditional_defect"],
@@ -435,6 +484,15 @@ def main(out,data,study,source):
                 batch=batch,index=index,seed=seed,ensemble=list(CLOSED if study=="count" else FIXED)
                 if study!="histories" else [4],variant=net.flow.variant,
                 main_git=(out/"revision.txt").read_text().strip())
+    kwargs={}
+    if study=="histories":
+        source_dirs=sorted(out.parent.glob("spectrum-*/complete.json"))
+        if not source_dirs: raise ValueError("missing training reference")
+        basis=source_dirs[0].parent
+        signature=json.loads((out/"lengths.json").read_text())["split"]
+        kwargs["axes"]=reference_angles(basis,signature)
+        config.update(motion_basis=basis.name,axis_sha256=sha(basis/"basis.npz"),
+                      local_weights=net.flow.kernel[:,0,0].detach().cpu().tolist())
     log("DIAGNOSTIC",gpu=torch.cuda.get_device_name(),**config)
     stamp=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     lengths_val=lengths["val"]
@@ -450,7 +508,7 @@ def main(out,data,study,source):
         cursor=item["next"]
     for i,x,ns,total in stream(data,"val",names,lengths,plan,cursor,device,batch=batch,span=1):
         rng=torch.Generator(device=device).manual_seed(seed+i)
-        batch_rows=task(net,x[1:-1],ns,rng,example in plan[i])
+        batch_rows=task(net,x[1:-1],ns,rng,example in plan[i],**kwargs)
         if sum(r["frames"] for r in batch_rows)!=total:
             raise ValueError("incomplete acquisition")
         for j,r in zip(plan[i],batch_rows,strict=True):

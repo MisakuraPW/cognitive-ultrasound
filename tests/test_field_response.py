@@ -14,6 +14,24 @@ class Response(unittest.TestCase):
         torch.manual_seed(234)
         self.make=lambda:torch.Generator().manual_seed(613)
 
+    def test_angular_projection_and_distance_masses(self):
+        from cognitive_ultrasound.field_response import radial_profile,location_metrics
+        rng=np.random.default_rng(313)
+        u=np.linalg.qr(rng.normal(size=(7,112,2)))[0]
+        seq=np.repeat(u[None,:,:,0],40,axis=0).repeat(8,axis=1)
+        r=radial_profile({"unit":seq},u)
+        self.assertAlmostEqual(r["unit_warm_projection"],1.)
+        self.assertEqual(r["unit_orth_r90"],0)
+        m=torch.zeros((3,112),dtype=torch.bool)
+        m[:,:14]=True
+        truth=torch.ones((3,56,112))
+        zero=truth*0.
+        row=location_metrics(m,truth,zero,zero,truth,truth)
+        masses=sum(v for k,v in row.items() if k.endswith("_mass"))
+        sq=sum(v for k,v in row.items() if k.endswith("_prior"))
+        torch.testing.assert_close(masses,torch.full_like(masses,98/112))
+        torch.testing.assert_close(sq,masses)
+
     def test_factor(self):
         y=torch.randn(4,3,7,32)
         m=torch.rand(3,32)>.2
