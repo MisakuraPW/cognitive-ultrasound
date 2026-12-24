@@ -14,6 +14,30 @@ class Response(unittest.TestCase):
         torch.manual_seed(234)
         self.make=lambda:torch.Generator().manual_seed(613)
 
+    def test_history_moment_checkpoint(self):
+        from cognitive_ultrasound.field_response import HistorySpectrum,ANGLE_TERMS
+        import tempfile
+        from pathlib import Path
+        b=HistorySpectrum()
+        b.indices=(0,1)
+        a=np.broadcast_to(np.eye(112),(7,112,112))
+        for case in b.indices:
+            for key in ANGLE_TERMS:b.record(case,key,a*(case+1))
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"cursor.npz"
+            rec=dict(next=1,records=[dict(case=q) for q in b.indices],stamp="toy")
+            b.save(path,rec)
+            restored=HistorySpectrum()
+            self.assertEqual(restored.restore(path),rec)
+            r=restored.finish(2)["truth"]
+            self.assertEqual(r["estimated_r90"],101)
+            self.assertEqual(r["pooled_r90"],101)
+            self.assertAlmostEqual(r["general8"],8/112)
+            self.assertAlmostEqual(r["mass"],1.5)
+            with self.assertRaises(ValueError):restored.finish(3)
+            b.save(path,dict(records=[]))
+            with self.assertRaises(ValueError):restored.restore(path)
+
     def test_angular_projection_and_distance_masses(self):
         from cognitive_ultrasound.field_response import radial_profile,location_metrics
         rng=np.random.default_rng(313)

@@ -9,6 +9,7 @@ this estimator, not observations of a ground-truth Bayesian posterior.
 import hashlib
 import json
 import os
+import os
 import sys
 import time
 from pathlib import Path
@@ -41,12 +42,64 @@ def reference_angles(source,index):
     return U
 
 
-def radial_profile(trace,U):
+ANGLE_TERMS=("truth","mean","prediction","correction","sd","available","acquired","local_update")
+
+
+class HistorySpectrum:
+    """Accumulate independent-fold angular matrices; hold no images across batches."""
+    def __init__(self):
+        self.moment=np.zeros((2,len(ANGLE_TERMS),7,112,112),dtype=np.float64)
+        self.count=np.zeros((2,len(ANGLE_TERMS)),dtype=np.int64)
+        self.indices=()
+
+    def record(self,j,key,gram):
+        k=ANGLE_TERMS.index(key)
+        fold=self.indices[j]%2
+        self.moment[fold,k]+=gram
+        self.count[fold,k]+=1
+
+    def save(self,path,progress):
+        # Cursor and matrices change atomically to avoid double-counting a restart.
+        tmp=path.with_suffix(".partial")
+        with tmp.open("wb") as f:
+            np.savez(f,moment=self.moment,count=self.count,
+                     progress=np.asarray(json.dumps(progress,allow_nan=False)))
+        os.replace(tmp,path)
+
+    def restore(self,path):
+        with np.load(path,allow_pickle=False) as item:
+            self.moment[:]=item["moment"]
+            self.count[:]=item["count"]
+            task=json.loads(str(item["progress"]))
+        for q in range(2):
+            n=sum(r["case"]%2==q for r in task["records"])
+            if not np.all(self.count[q]==n):
+                raise ValueError("spectral history and cursor disagree")
+        return task
+
+    def finish(self,n):
+        from .field_spectrum import cross_energy,spectra,r90,DIMS
+        if not (np.all(self.count[0]==(n+1)//2) and np.all(self.count[1]==n//2)):
+            raise ValueError("missing profiles")
+        a,b=self.moment/n
+        power=cross_energy(a,b)+cross_energy(b,a)
+        best=spectra(a+b).sum(-2)
+        stats={}
+        for name,exact,p in zip(ANGLE_TERMS,best,power,strict=True):
+            mass=p.sum()
+            np.testing.assert_allclose(exact.sum(),mass,rtol=1.e-8,atol=1.e-12)
+            stats[name]=dict(estimated_r90=r90(p),pooled_r90=r90(exact),
+                mass=float(mass/(7*112)),
+                **{f"general{k}":float(p[:k].sum()/max(mass,1.e-25)) for k in DIMS})
+        return stats
+
+def radial_profile(trace,U,bank=None,idx_in_batch=None):
     """First 7, next 24 and later warm increments; orthogonal is not synonymous with static."""
     from .field_spectrum import angular_stats
     ans={}
     for name,data in trace.items():
         values,matrices=angular_stats(data,U)
+        if bank is not None:bank.record(idx_in_batch,name,matrices[-1])
         ans.update({name+"_"+k:v for k,v in values.items()})
         # A common set of r slots per depth band. An oracle for this single history.
         e=np.linalg.eigvalsh(matrices[-1])[:,::-1].clip(min=0.).sum(0)
@@ -186,7 +239,7 @@ def outcome(net,x,n,rng,save_series=False):
     return pack(values,row,n,(),save_series,all_frames=("now_","late_","observed_"))
 
 
-def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=(),axes=None):
+def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=(),axes=None,bank=None):
     x=torch.stack(values).double().cpu().numpy()
     if not np.isfinite(x).all():
         raise FloatingPointError("nonfinite response")
@@ -207,7 +260,7 @@ def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=(),axes=None):
             paths={k:v[:size-1,j] for k,v in seqs.items()}
             row.update(render_ranks(paths,size-1))
             if axes is not None:
-                row.update(radial_profile(paths,axes))
+                row.update(radial_profile(paths,axes,bank,j))
             for section,subset in (("start",slice(1,17)),("end",slice(-16,None))):
                 for key in ("prior","after","update","defect","history","seed","interaction",
                             "forecast_error","age","never","motion","variance","same"):
@@ -218,7 +271,7 @@ def pack(values,keys,n,trace,save_series,all_frames=(),next_frame=(),axes=None):
         rows.append(row)
     return rows
 
-def histories(net,x,n,rng,save_series=False,axes=None):
+def histories(net,x,n,rng,save_series=False,axes=None,bank=None):
     """Two endogenous paths plus a crossed replay; same noise inside each pair.
 
     At every frame the actions of paths A and B come from their own previous
@@ -230,7 +283,7 @@ def histories(net,x,n,rng,save_series=False,axes=None):
     old=None
     d=net.flow.d
     values=[]
-    traces={s:[] for s in ("truth","mean","prediction","correction","sd")}
+    traces={s:[] for s in ANGLE_TERMS}
     ever=torch.zeros((b,x.size(-1)),device=x.device,dtype=torch.bool)
     for t,truth in enumerate(x):
         if old is None:
@@ -270,8 +323,12 @@ def histories(net,x,n,rng,save_series=False,axes=None):
             no=half=q
         p=prior[:,0]
         if t:
+            available=low-p
+            acquired=available*a[:,None]
+            local_update=torch.where(a[:,None],low,base[:,0])-p
             for key,val in zip(traces,(low-prev,q-before,p-before,q-p,
-                                       post.std(1,unbiased=False)-sd),strict=True):
+                                       post.std(1,unbiased=False)-sd,available,
+                                       acquired,local_update),strict=True):
                 traces[key].append(val)
         row=metrics_ledger(p,base[:,0],ctr[:,0,0],post,before,low,a)
         row.update(location_metrics(a,low,p,base[:,0],no,q))
@@ -301,7 +358,7 @@ def histories(net,x,n,rng,save_series=False,axes=None):
                    action_gap=mask_mean((q-z.post[b:2*b,:,0].mean(1)).square(),shared))
         values.append(torch.stack(list(row.values()),-1))
         old=z
-    answer=pack(values,row,n,traces,save_series,axes=axes)
+    answer=pack(values,row,n,traces,save_series,axes=axes,bank=bank)
     for record in answer:
         for diff in (record["after"]-record["prior"]+record["update"]+record["defect"],
                      record["after"]-record["zero_mse"]+record["change"]+record["conditional_defect"],
@@ -499,15 +556,18 @@ def main(out,data,study,source):
     example=int(np.argsort(lengths_val,kind="stable")[len(lengths_val)//2])
     records=[]
     cursor=0
-    file=out/"cursor.json"
+    bank=HistorySpectrum() if study=="histories" else None
+    if bank is not None:kwargs["bank"]=bank
+    file=out/("cursor.npz" if bank is not None else "cursor.json")
     if file.is_file():
-        item=json.loads(file.read_text())
+        item=bank.restore(file) if bank is not None else json.loads(file.read_text())
         if item["stamp"]!=stamp:
             raise ValueError("interrupted study has a different protocol")
         records=item["records"]
         cursor=item["next"]
     for i,x,ns,total in stream(data,"val",names,lengths,plan,cursor,device,batch=batch,span=1):
         rng=torch.Generator(device=device).manual_seed(seed+i)
+        if bank is not None:bank.indices=plan[i]
         batch_rows=task(net,x[1:-1],ns,rng,example in plan[i],**kwargs)
         if sum(r["frames"] for r in batch_rows)!=total:
             raise ValueError("incomplete acquisition")
@@ -518,7 +578,9 @@ def main(out,data,study,source):
                                                 for t in range(r["frames"])])
             records.append(dict(case=j,**r))
         if i%5==0 or i+1==len(plan):
-            write_json(file,dict(stamp=stamp,records=records,next=i+1))
+            progress=dict(stamp=stamp,records=records,next=i+1)
+            if bank is not None:bank.save(file,progress)
+            else:write_json(file,progress)
             log("ACCRUED",videos=len(records),seconds=round(time.monotonic()-wall,2),
                 peak_gb=round(torch.cuda.max_memory_allocated()/2**30,3))
     records.sort(key=lambda x:x["case"])
@@ -526,6 +588,13 @@ def main(out,data,study,source):
             or [r["frames"] for r in records]!=lengths_val):
         raise ValueError("fold mismatch")
     result=final_stats(study,records)
+    if bank is not None:
+        result["angular"]=bank.finish(len(records))
+        reference=json.loads((basis/"spectrum.json").read_text())["profile"]
+        truth=next(z for z in reference if z["object"]=="truth_warm")
+        # The raw sequence is shared. GPU arithmetic may alter trailing digits only.
+        np.testing.assert_allclose(result["angular"]["truth"]["general8"],
+                                   truth["general8"],rtol=1.e-4,atol=1.e-5)
     result.update(config=config,example=example,cases=len(records),frames=sum(lengths_val))
     write_rows(out/"cases.csv",records)
     write_json(out/"result.json",result)

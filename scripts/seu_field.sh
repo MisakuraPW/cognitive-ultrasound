@@ -6,7 +6,7 @@ base="$root/jobs/field"
 repo=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd -P)
 tag=${2:?field task name}
 case "$tag" in
-    mechanism|controls|exact|spectrum) mode=cpu ;;
+    mechanism|controls|exact|spectrum|masklaw) mode=cpu ;;
     histories-j*|count-j*|law-j*) mode=probe ;;
     choice-s*) mode=choice ;;
     pairs-s*) mode=pairs ;;
@@ -22,6 +22,12 @@ case "$1" in
     submit)
         partition=${3:?partition}
         resume=${4:-new}
+        if [[ $tag == masklaw ]]; then
+            for name in mechanism spectrum; do
+                ready=("$base/$name-"*/complete.json)
+                [[ ${#ready[@]} -eq 1 && -e ${ready[0]} ]]
+            done
+        fi
         if [[ $mode == pairs ]]; then
             for name in fresh carry detail direct through; do
                 ready=("$base/$name-s${tag##*-s}-"*/complete.json)
