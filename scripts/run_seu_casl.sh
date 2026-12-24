@@ -7,6 +7,7 @@ root=${CASL_SEU_ROOT:-$HOME/casl}
 usage() {
     printf '%s\n' \
         'Usage:' \
+        '  bash scripts/run_seu_casl.sh submit native-belief[-resume-JOB_ID] partition' \
         '  bash scripts/run_seu_casl.sh submit TASK [partition]' \
         '  Tasks: data-prep cpu-check gpu-smoke bf-env bf-smoke bf-train seqdiff-smoke seqdiff-train seqdiff-resume-JOB_ID accel-compare' \
         '         bf-core seqdiff-core bf-core-resume-JOB_ID seqdiff-core-resume-JOB_ID accel-core-test' \
@@ -36,6 +37,9 @@ case ${1:-help} in
         if (( $# < 2 || $# > 3 )); then usage >&2; exit 2; fi
         task=$2
         dependency=()
+        if [[ $task =~ ^native-belief(-resume-([1-9][0-9]*))?$ ]]; then
+            exec bash "$repo/scripts/seu_native_belief.sh" submit "${3:?supply GPU partition}" "${BASH_REMATCH[2]:-new}"
+        fi
         if [[ $task =~ ^flow-student-belief-rb-inc-([shmvj])-([1-9][0-9]*)$ ]]; then
             id=${BASH_REMATCH[2]}
             parent=flow-student-belief-rb-swaps
