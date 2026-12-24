@@ -17,7 +17,7 @@ PARTICLES = 4
 W = 112
 H = 56
 LINES = 14
-VARIANTS = ("fresh", "carry", "detail")
+VARIANTS = ("fresh", "carry", "detail", "direct", "through")
 
 
 def masked(frame, mask):
@@ -64,7 +64,7 @@ class ConditionalField(nn.Module):
             nn.Conv2d(16+4*d+1, 24, 3, padding=1), nn.SiLU(),
             Block(24,1), Block(24,2), nn.Conv2d(24,4*d,3,padding=1))
 
-    def source(self, eps, indices, old, mask):
+    def source(self, eps, indices, old, mask, ctr=None, supervised=False):
         """eps[B,M,2,D,H,W]. Same source law for CFM and ODE integration.
 
         Carry transports one uniformly sampled paired deviation per path.
@@ -73,6 +73,17 @@ class ConditionalField(nn.Module):
         """
         if old is None or self.variant == "fresh":
             u = eps * (.16 if old is None else .12)
+        elif self.variant == "direct":
+            # Move the old forecast cloud as a set. Every member is used once.
+            # There is no new warm noise. An extra CFM training path starts
+            # at a uniform member; never target particle k with a teacher k.
+            start=old.forecast
+            if supervised:
+                ix=indices[:,-1:,None,None,None].expand(-1,-1,self.d,H,W)
+                start=torch.cat((start,start.gather(1,ix)),1)
+            u=start[:,:,None] - ctr.detach()[:,None]
+            if u.shape != eps.shape:
+                raise ValueError("direct transport requires constant particle count")
         else:
             z = old.forecast
             a = .10 * ((z - z.mean(1,keepdim=True)) * 10).tanh()
@@ -111,16 +122,16 @@ class ConditionalField(nn.Module):
 
     def forward(self, y, mask, old, eps, indices, target=None, tau=None, has_next=None):
         ctr, cond, prior, base, age, last, obs = self.prepare(y, mask, old)
-        src = self.source(eps, indices, old, mask)
+        src = self.source(eps, indices, old, mask, ctr, target is not None)
         b = len(y)
-        k = PARTICLES
+        k = eps.shape[1] - int(target is not None)
         u = src[:, :k]
         steps = 4 if old is None else 2
         # Fuse the independent supervised vector-field call into the first ODE
         # call. Convolutions have no batch statistics. No label enters a sample.
         velocity_err = None
         if target is not None:
-            u0 = src[:, k]
+            u0 = src[:, k].detach()
             residual = target - ctr.detach()
             midpoint = torch.lerp(u0, residual, tau[:,None,None,None,None])
         c = cond[:,None].expand(-1,k,-1,-1,-1)

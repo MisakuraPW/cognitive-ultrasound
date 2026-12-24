@@ -7,7 +7,7 @@ repo=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd -P)
 tag=${2:?field task name}
 case "$tag" in
     mechanism|controls) mode=cpu ;;
-    fresh-s*|carry-s*|detail-s*) mode=gpu ;;
+    fresh-s*|carry-s*|detail-s*|direct-s*|through-s*) mode=gpu ;;
     *) echo "Unknown field arm $tag" >&2; exit 2 ;;
 esac
 [[ $mode == cpu || $tag =~ ^[a-z]+-s[1-9][0-9]{0,8}$ ]]

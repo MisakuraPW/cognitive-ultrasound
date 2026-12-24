@@ -88,7 +88,7 @@ def execute(net,q,old,reader,fit,amp):
             if init:
                 m=net.policy.cold_mask.expand(b,-1)
             else:
-                m,score=net.policy.choose(old,perturb[t] if fit else None)
+                m,score=net.policy.choose(old.truncated(),perturb[t] if fit else None)
             # Action first. The simulator exposes only the selected measurements.
             truth=x[t+1]
             obs=masked(truth,m)
@@ -119,7 +119,10 @@ def execute(net,q,old,reader,fit,amp):
                 aux=torch.stack((r0,r1,r2,r3,var,sharp,age,overlap,energy,detail,spread),1)
                 metrics=metrics+torch.cat((torch.stack((score0,score_late),1)*live[:,None],
                    aux*valid_warm[:,None],torch.stack((live,valid_warm),1)),1)
-            old,reader=belief.truncated(),s
+            # Only through propagates gradient across belief updates. The
+            # controller and readout remain independent of that gradient.
+            old=belief if fit and net.flow.variant=="through" else belief.truncated()
+            reader=s
         if fit:
             # Coefficients apply to unnormalised MSE on [-1,1]. Score loss trains
             # only the policy, never the posterior or the reader.
@@ -127,7 +130,7 @@ def execute(net,q,old,reader,fit,amp):
                   .1*metrics[6]+.1*metrics[7])/(steps*b)
     if fit:
         loss.backward()
-    return metrics.detach(),old,reader.truncated()
+    return metrics.detach(),old.truncated(),reader.truncated()
 
 
 def clone_group(x):
