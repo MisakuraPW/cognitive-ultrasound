@@ -18,6 +18,8 @@ PARTICLES = 4
 W = 112
 H = 56
 LINES = 14
+FACTORS = ("Base", "T", "D", "P", "TD", "TP", "DP", "TDP")
+FRESH_MODES = {"fresh" if k=="Base" else "fresh_"+k: k for k in FACTORS}
 VARIANTS = ("fresh", "carry", "detail", "direct", "through")
 
 
@@ -86,12 +88,15 @@ class ConditionalField(nn.Module):
     def __init__(self, variant, spec=FieldSpec()):
         super().__init__()
         # Only the original five participate in the validation choice.
-        if variant not in VARIANTS and variant!="empirical":
+        if variant not in VARIANTS and variant!="empirical" and variant not in FRESH_MODES:
             raise ValueError(variant)
         self.variant = variant
+        switches = FRESH_MODES.get(variant, "")
+        self.cross_frame = variant == "through" or "T" in switches
+        self.empirical_warm = variant == "empirical" or "P" in switches
         self.spec = spec
         H = spec.bins
-        self.d = d = 2 if variant == "detail" else 1
+        self.d = d = 2 if variant == "detail" or "D" in switches else 1
         self.register_buffer("depth", torch.linspace(-1, 1, H)[None, None, :, None])
         weights = 2*torch.arange(spec.particles,dtype=torch.float32)+1-spec.particles
         self.register_buffer("weights", weights[None,:,None,None,None])
@@ -115,7 +120,7 @@ class ConditionalField(nn.Module):
         noise levels. Spatial and temporal dependence is retained in the mixture.
         """
         H,W = eps.shape[-2:]
-        if old is None or self.variant == "fresh":
+        if old is None or self.variant in FRESH_MODES:
             u = eps * (.16 if old is None else .12)
         elif self.variant in ("direct","empirical"):
             # Move the old forecast cloud as a set. Every member is used once.
@@ -218,7 +223,7 @@ class ConditionalField(nn.Module):
         _,base,ctr,fm = ctx
         error = (ctr-target).square().mean((2,3,4))
         mean = error[:,0]+error[:,1]*has_next
-        emp = warm and self.variant=="empirical"
+        emp = warm and self.empirical_warm
         crps = self.score(b.post,target[:,0],emp) + has_next*self.score(b.forecast,target[:,1],emp)
         local = ((base-target[:,0]).square()*(~mask[:,None,None])).mean((1,2,3))
         return torch.stack((fm,mean,crps,local),1)

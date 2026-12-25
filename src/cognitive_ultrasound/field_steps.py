@@ -36,13 +36,13 @@ def sample(x,remaining,d,seed,fit,temperature=0.,particles=PARTICLES,probe=False
     if fit:
         r = -(-r.clamp_(1.e-6,1.-1.e-6).log_()).log_()*temperature
     eps = torch.randn((t,b,k,2,1,H,W),device=x.device,generator=gen)
+    if probe and fit:
+        # Match counterfactual offsets and swaps before optional detail noise.
+        extra=torch.rand((t,b,W+1),device=x.device,generator=gen)
+        r=torch.cat((r,extra),2)
     if d==2:
         # Paired experiments use identical low-channel innovations, indices and clocks.
         eps=torch.cat((eps,torch.randn(eps.shape,device=x.device,generator=gen)),4)
-    if probe and fit:
-        # Extra draws come after all matched stochastic inputs.
-        extra=torch.rand((t,b,W+1),device=x.device,generator=gen)
-        r=torch.cat((r,extra),2)
     return Sample(x,remaining,eps,idx,tau,r)
 
 
@@ -142,9 +142,9 @@ def execute(net,q,old,reader,fit,amp):
                     aux=torch.cat((aux,stage.geometry(m,belief)),1)
                 metrics=metrics+torch.cat((torch.stack((score0,score_late),1)*live[:,None],
                    aux*valid_warm[:,None],torch.stack((live,valid_warm),1)),1)
-            # Only through propagates gradient across belief updates. The
+            # Only through and T propagate gradient across belief updates. The
             # controller and readout remain independent of that gradient.
-            old=belief if fit and net.flow.variant=="through" else belief.truncated()
+            old=belief if fit and net.flow.cross_frame else belief.truncated()
             reader=s
         if fit:
             if stage:
