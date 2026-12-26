@@ -1,4 +1,4 @@
-"""Download the locked public OCMR fs or Open-H-RF Technion list, without credentials.
+"""Download locked public OCMR fs or Open-H-RF Technion and TU/e data without credentials.
 
 The school entry uses one CPU-only Slurm task. On Windows --bind-v4 binds every
 payload connection to the given local interface. Only a small anonymous HF HEAD
@@ -23,7 +23,9 @@ from requests.adapters import HTTPAdapter
 
 
 TABLE = Path(__file__).resolve().with_name("measurement_files.csv")
+TUE = TABLE.with_name("tue_files.csv")
 GROUPS = {"fs": ("OCMR/fs", 165, 74487984424),
+          "tue": ("Open-H-RF/TUe", 12, 199180025844),
           "technion": ("Open-H-RF/Technion", 25, 14994636800)}
 REV = "385b5b783dbbbff87dcc12c7af7a025ae39b5cd1"
 CHUNK = 2**20
@@ -40,6 +42,9 @@ class Record:
     tag: str
 
     def source(self):
+        if self.group == 'tue':
+            return ("https://hf-mirror.com/datasets/nvidia/Open-H-RF/resolve/"
+                    + REV + "/tue-cardiac/data/" + self.file)
         if self.group == "fs":
             return "https://ocmr.s3.amazonaws.com/data/" + self.file
         return ("https://huggingface.co/datasets/nvidia/Open-H-RF/resolve/"
@@ -47,7 +52,7 @@ class Record:
 
 
 def records(name):
-    with TABLE.open(encoding="utf-8-sig", newline="") as f:
+    with (TUE if name == "tue" else TABLE).open(encoding="utf-8-sig", newline="") as f:
         data = [Record(r["group"], r["file"], int(r["size"]), r["tag"])
                 for r in csv.DictReader(f) if r["group"] == name]
     _, n, size = GROUPS[name]
@@ -83,7 +88,7 @@ def transport(ip=None):
 def safe_asset(url):
     p = urlsplit(url)
     if (p.scheme != "https" or p.username or p.password or not p.hostname or
-            p.port not in (None, 443) or not (p.hostname in S3 or p.hostname == "huggingface.co"
+            p.port not in (None, 443) or not (p.hostname in S3 or p.hostname in ("huggingface.co", "hf-mirror.com")
                 or p.hostname.endswith((".hf.co", ".huggingface.co")))):
         raise ValueError("unexpected download host")
     return url
@@ -139,7 +144,7 @@ def check(path, r):
             raise ValueError("S3 multipart content mismatch: " + r.file)
         return sha.hexdigest()
     digest = file_sha(path)
-    if r.group == "technion" and digest != r.tag:
+    if r.group in ("technion", "tue") and digest != r.tag:
         raise ValueError("SHA-256 mismatch")
     return digest
 
@@ -185,7 +190,7 @@ def transfer(session, r, url, path, attempt=0):
                     f.write(part)
                     received += len(part)
                     now = time.monotonic()
-                    if r.group == "fs" and now - last >= 90:
+                    if r.group in ("fs", "tue") and now - last >= 90:
                         kbps = (received-start)/(now-then)/1024
                         print("BYTES", r.file, received, r.size, round(kbps, 1), "KiB/s", flush=True)
                         last = now
@@ -431,7 +436,7 @@ def run(args):
     def finish(r):
         register(r, one(r, folder, args.bind_v4, args.verify))
     # Distinguish unavailable source from an individual interrupted object.
-    next_new = next((r for r in items if not (folder / r.file).exists()), None)
+    next_new = None if group == "tue" else next((r for r in items if not (folder / r.file).exists()), None)
     if group == "fs" and not args.verify:
         fs_ranges(folder, items, args.bind_v4, args.workers, register)
     else:
@@ -443,7 +448,7 @@ def run(args):
                 f.result()
     assert len(done) == len(items)
     receipt = dict(group=group, count=len(done), bytes=sum(r.size for r in items),
-                   sources=[done[r.file] for r in records(group)], table_sha256=file_sha(TABLE))
+                   sources=[done[r.file] for r in records(group)], table_sha256=file_sha(TUE if group == "tue" else TABLE))
     target = folder / "verified.json"
     temp = folder / (".verified-%d.tmp" % os.getpid())
     with temp.open("x", encoding="utf-8") as f:

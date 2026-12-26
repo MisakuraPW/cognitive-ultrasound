@@ -7,7 +7,7 @@ case "${1:-}" in
   submit)
     repo=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd -P)
     source_name=$2; partition=$3
-    [[ $source_name == fs || $source_name == technion || $source_name == verify ]]
+    [[ $source_name == fs || $source_name == technion || $source_name == tue || $source_name == verify ]]
     [[ $partition =~ ^[[:alnum:]_.-]+$ && $partition != normal_test ]]
     name="measurements-$source_name"
     dir="$root/jobs/data-prep"
@@ -37,7 +37,7 @@ case "${1:-}" in
     mkdir -p "$out" "$root/datasets"
     exec 8>"$root/jobs/data-prep/.measurements-$name.run.lock"
     flock -n 8
-    git archive "$rev" scripts/fetch_measurements.py scripts/measurement_files.csv | tar -x -C "$out"
+    git archive "$rev" scripts/fetch_measurements.py scripts/measurement_files.csv scripts/tue_files.csv | tar -x -C "$out"
     echo "$rev" > "$out/revision.txt"
     echo "MEASUREMENTS_BEGIN $name $rev $(hostname)"
     python="$root/envs/casl/bin/python"
@@ -49,6 +49,9 @@ case "${1:-}" in
         printf '%s\n' \
           '7bb4ae63acc9cae0dad6168843813d8e18bbcd2e11b8eb4440ecffafb0a2d4b5  CAMUS/CAMUS_public.zip' \
           '2490a271ca0f4440a2e3a621e5ab71c9906f3ee57f0acc0d3ecc6380e756fcd1  TED/TED_98_A4C.zip' | sha256sum --check
+    elif [[ $name == tue ]]; then
+        [[ $(realpath "$root/datasets") == /seu_share/* ]]
+        "$python" -B -u "$task" tue --root "$root/datasets" --workers 12
     elif [[ $name == fs ]]; then
         "$python" -B -u "$task" fs --root "$root/datasets" --workers 48
     else
