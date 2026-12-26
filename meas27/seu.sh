@@ -10,7 +10,7 @@ name="m27-$task"
 cpus=4; gpu=(); limit=03:00:00
 case "$task" in
   inventory|echo) module=inputs ;;
-  e7|e8|e7wide|e8wide) module=probes; cpus=6 ;;
+  e7|e8|e7wide|e8wide|e8r) module=probes; cpus=6 ;;
   rfpack|mrpack) module=transfer_data; cpus=6; limit=06:00:00 ;;
   rftrain*|mrtrain*|echotd*) module=transfer; cpus=3; gpu=(--gres=gpu:1); limit=12:00:00 ;;
   *) exit 2 ;;
@@ -51,6 +51,9 @@ export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/src:$PWD"
 export M27_ECHO="$echo_root" M27_EXTERNAL="$datasets" M27_ROOT="$root" M27_REV="$rev"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 unset LD_LIBRARY_PATH
+if [[ "$task" == rfpack* ]]; then
+  export HDF5_PLUGIN_PATH="$HOME/casl/envs/flow-zea018-jax0102/lib/python3.12/site-packages/hdf5plugin/plugins"
+fi
 echo "START $task $rev $SLURM_JOB_ID $out $(date -Iseconds)"
 "$HOME/casl/envs/fast-belief/bin/python" -u -m "meas27.$module" "$task" "$out"
 test -s "$out/ok.json"

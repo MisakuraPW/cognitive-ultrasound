@@ -34,7 +34,8 @@ def cells(e,wide,threshold=None):
     if not wide:
         # The split depends on the planned S at the next frame. This code is
         # used for the readout ONLY; branch selection marginalizes this code.
-        anchors=local(e.take(1,'S',4))
+        # Relative to the last reading known even to the older template.
+        anchors=local(e.take(1,'S',4))-local(b)
         scut=np.median(anchors,0) if threshold is None else threshold[-1]
         s=(anchors[:,0]>scut[0]).astype(int)+2*(anchors[:,1]>scut[1])
     else:
@@ -82,11 +83,25 @@ def tables(e,wide,seed,dt=1):
     x=observables(e,wide,dt)
     old_groups=partition(old*ns+s,M*ns);new_groups=partition(new*ns+s,M*J*ns)
     rng=np.random.default_rng(seed)
-    orig=[rank_template(x[g],rng)[0] for g in old_groups]
     size=np.array([len(g) for g in new_groups])
-    if size.min()<40:raise ValueError(('not enough training events',size.min()))
+    # If any S stratum has too little training support, collapse S throughout
+    # that coarse history (for every J and both actions). Retain its probability.
+    pooled=np.flatnonzero(size.reshape(M,J*ns).min(1)<40)
+    for c in pooled:
+        merge=np.flatnonzero(old==c)
+        for u in range(ns):
+            old_groups[c*ns+u]=merge
+            for j in range(J):
+                g=np.flatnonzero(new==c*J+j)
+                new_groups[(c*J+j)*ns+u]=g
+    actual_size=np.array([len(g) for g in new_groups])
+    if actual_size.min()<40:raise ValueError(('not enough training histories',actual_size.min()))
+    orig=[rank_template(x[g],rng)[0] for g in old_groups]
     w=size.reshape(-1,ns)
     w=w/w.sum(1,keepdims=True)
+    for c in pooled:
+        w[c*J:(c+1)*J,:]=0
+        w[c*J:(c+1)*J,0]=1
     pred=[]
     for i,g in enumerate(new_groups):
         nf,sv=divmod(i,ns)
@@ -103,7 +118,8 @@ def tables(e,wide,seed,dt=1):
     # any candidate at t+1 can index the choice.
     if abs(d[:,0]).max()>1e-14:raise ValueError('independence check failed')
     return dict(level=level,kernel=kernels,mean=means,cuts=cuts,d=d,
-        support=size,ns=ns,dt=dt,margin_error=float(np.max(np.abs(kernels.sum(-2)-1))))
+        support=actual_size,pooled=pooled.tolist(),raw_min=int(size.min()),ns=ns,dt=dt,
+        margin_error=float(np.max(np.abs(kernels.sum(-2)-1))))
 
 def rank_bin(x,threshold,group,rng):
     edge=threshold[group]
@@ -112,7 +128,9 @@ def rank_bin(x,threshold,group,rng):
     return i+(rng.random(len(x))*(tied+1)).astype(int)
 
 def actual(ev,w,m,read,seed):
-    _,new,s,_=cells(ev,w,m['level']); g=new*m['ns']+s
+    prev,new,s,_=cells(ev,w,m['level'])
+    s=np.where(np.isin(prev,m['pooled']),0,s)
+    g=new*m['ns']+s
     score=m['d'][new]
     take=score>0
     # Random 50/50 evaluated analytically. No hidden preference in exact ties.
@@ -153,6 +171,7 @@ def run_cell(where,wide,p,band):
         for seed in (2708,8270):
             m=tables(e,wide,seed,dt)
             diag.append({'minimum':int(min(m['support'])),'max_err':m['margin_error'],
+                         'old_groups_pooled':m['pooled'],'minimum_before_pool':m['raw_min'],
                          'd':m['d'][:,1:].tolist()})
             for s,t in tests.items():
                 a,n=actual(t,wide,m,read[s][:,:,dt],seed+1)
