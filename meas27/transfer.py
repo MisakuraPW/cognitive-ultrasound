@@ -28,23 +28,30 @@ def finish(dst,model,root,rows,device):
         scores[tag]=grouped(arms,keys)
     return scores
 
-def mainfold(src,rows,fold,dst,device):
+def mainfold(src,rows,fold,dst,device,*,setup=None):
     start=time.time()
     mr=fold is None
     epochs=24 if mr else 48;warm=3 if mr else 6
-    data=partition(rows,fold)
+    data=partition(rows,fold) if setup is None else setup['data']
     dst.mkdir(exist_ok=True)
     split={s:[r['key'] for r in ls] for s,ls in data.items()}
     frames={s:sum(q['frames'] for q in x) for s,x in data.items()}
     counts={s:len(ls) for s,ls in data.items()}
     torch.manual_seed(SEED)
-    model=Transfer(mr).to(device)
+    model=(Transfer(mr) if setup is None else setup['factory']()).to(device)
+    fixed=getattr(model,'fixed_reader',False)
     use_amp=torch.cuda.is_bf16_supported()
     protocol=dict(model='fresh_TD',fold=fold,epochs=epochs,warm=warm,span=SPAN,batch=BATCH,seed=SEED,
         revision=os.environ['M27_REV'],source_sha=digest(src/'index.json'),gpu=torch.cuda.get_device_name(),
         gpu_memory=torch.cuda.get_device_properties(0).total_memory,torch=torch.__version__,cuda=torch.version.cuda,
         python=platform.python_version(),amp='bf16' if use_amp else 'off',infer='fp32',selection='mean valid PSNR (now + lag)/2 after warm',
         frames=frames,counts=counts,split=split,parameters=sum(p.numel() for p in model.parameters()))
+    if setup is not None:
+        protocol['extension']=setup['details']
+        if fixed:protocol['selection']='validation immediate fixed-SENSE PSNR after warm'
+        if (dst/'protocol.json').exists():
+            old=json.loads((dst/'protocol.json').read_text())
+            if old!=protocol:raise ValueError('incompatible training protocol')
     write_json(dst/'protocol.json',protocol)
     print('TRAIN',fold,protocol['gpu'],protocol['amp'],counts,frames,flush=True)
     opt=torch.optim.AdamW(model.parameters(),lr=.0006,weight_decay=.01)
@@ -68,12 +75,15 @@ def mainfold(src,rows,fold,dst,device):
         totals=total.detach().cpu().numpy()
         if not np.isfinite(totals).all() or int(totals[-1])!=frames['train']:raise ValueError('training')
         t1=time.time();v=validation(model,src,data['val'],device);t2=time.time()
-        objective=float((v['now']+v['lag'])/2)
+        objective=float(v['now'] if fixed else (v['now']+v['lag'])/2)
         selected=e>warm and objective>best
         r=dict(epoch=e,steps=steps,train_s=t1-t,val_s=t2-t1,train_frames=frames['train'],
                validation_frames=frames['val'],measurement='random' if e<=warm else 'gain',
                training_loss=float(totals[0]/totals[-1]),flow_loss=float(totals[1]/totals[-1]),
                image_loss=float(totals[2]/totals[-1]),validation=objective,**v)
+        if fixed:
+            r.pop('lag')
+            r.pop('image_loss')
         curve.append(r)
         if selected:
             best=objective
@@ -81,7 +91,7 @@ def mainfold(src,rows,fold,dst,device):
         write_rows(dst/'curve.csv',curve)
         save(dst/'last.pt',dict(model=model.state_dict(),optimizer=opt.state_dict(),steps=steps,best=best,
              source=protocol['source_sha'],split=split,curve=curve))
-        print('epoch',fold,e,'updates',steps,'val now/lag',round(v['now'],4),round(v['lag'],4),
+        print('epoch',fold,e,'updates',steps,'val now/lag',round(v['now'],4),'n/a' if fixed else round(v['lag'],4),
               'selected',selected,'train/val_s',round(t1-t,2),round(t2-t1,2),flush=True)
     first=torch.load(dst/'best.pt',map_location=device,weights_only=True)
     chosen=first['selection']

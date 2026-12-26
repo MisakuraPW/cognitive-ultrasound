@@ -115,7 +115,7 @@ class Transfer(nn.Module):
 
     def configure(self,w):
         if self.width==w:return
-        k=(w+3)//4 if self.mr else RF_K
+        k=(w+3)//4 if self.mr else getattr(self,'rf_budget',RF_K)
         spec=FieldSpec(self.height,w,k)
         self.spec=self.policy.spec=self.flow.spec=spec
         d=self.flow.depth.device

@@ -143,7 +143,7 @@ class ConditionalField(nn.Module):
             u = a.gather(1,pick)[:,:,None] + scale[:,:,None] * eps
         return torch.stack((u[:,:,0].masked_fill(mask[:,None,None,None],0.),u[:,:,1]),2)
 
-    def prepare(self, y, mask, old):
+    def prepare(self, y, mask, old, evidence=None):
         H,W = self.spec.bins, self.spec.width
         m = mask[:,None,None]
         obs = ld(masked(y,mask))
@@ -165,13 +165,17 @@ class ConditionalField(nn.Module):
                           torch.ones_like(coord) if old is None else torch.zeros_like(coord),
                           prior,previous,spread,delta,base),1)
         out = self.encoder(pack(feat).contiguous(memory_format=torch.channels_last))
+        if evidence is not None:
+            if evidence.shape != out.shape:
+                raise ValueError("misaligned measurement features")
+            out = out + evidence
         h = unpack(out[:, :4*self.d]).reshape(b,2,self.d,H,W).float()
         ctr = (base[:,None] + h).clamp(-1.4,1.4)
         ctr = torch.stack((torch.where(m,z,ctr[:,0]), ctr[:,1]),1)
         return ctr, out[:,4*self.d:], prior, base, age, last, obs
 
-    def forward(self, y, mask, old, eps, indices, target=None, tau=None, has_next=None):
-        ctr, cond, prior, base, age, last, obs = self.prepare(y, mask, old)
+    def forward(self, y, mask, old, eps, indices, target=None, tau=None, has_next=None, evidence=None):
+        ctr, cond, prior, base, age, last, obs = self.prepare(y, mask, old, evidence)
         src = self.source(eps, indices, old, mask, ctr, target is not None)
         b = len(y)
         H,W = self.spec.bins, self.spec.width
@@ -241,7 +245,7 @@ class ColumnPolicy(nn.Module):
                                  nn.Conv1d(48,48,5,padding=2),nn.SiLU(),
                                  nn.Conv1d(48,32,5,padding=2),nn.SiLU(),nn.Conv1d(32,1,1))
 
-    def forward(self,b,raw=False):
+    def descriptors(self,b):
         x, f = b.post[:,:,0], b.forecast[:,:,0]
         prev,mu = x.mean(1), f.mean(1)
         a, c = x-prev[:,None], f-mu[:,None]
@@ -258,7 +262,10 @@ class ColumnPolicy(nn.Module):
             bands = F.adaptive_avg_pool2d(feat,(7,w)).flatten(1,2)
         else:
             bands = feat.reshape(len(x),11,7,h//7,w).mean(3).flatten(1,2)
-        log_energy = self.net(torch.cat((bands,(b.age/32)[:,None],self.position.expand(len(x),-1,-1)),1))
+        return torch.cat((bands,(b.age/32)[:,None],self.position.expand(len(x),-1,-1)),1)
+
+    def forward(self,b,raw=False):
+        log_energy = self.net(self.descriptors(b))
         score = log_energy[:,0].float()
         return score if raw else score.clamp(-4.,4.)
 

@@ -40,6 +40,8 @@ def batch_data(path,rs,device):
     for j,r in enumerate(rs):
         key=r['key']; n=r['frames']
         a=torch.from_numpy(np.load(path/(key+'_obs.npy')))
+        if 'channels' in r:
+            a=a[:,list(r['channels'])]
         v=torch.from_numpy(np.load(path/(key+'_target.npy')))
         if a.shape[0]!=n or a.shape[2:]!=(h,w) or v.shape!=(n,h,w):raise ValueError(key)
         raw[:n,j,:a.shape[1]].copy_(a)
@@ -55,7 +57,8 @@ def train_batch(net,opt,raw,y,lens,epoch,epochs,ib,nb,steps,amp,warm):
     learn=epoch>warm
     totals=torch.zeros(7,device=device)
     # Simulation labels never enter the inference branch, including the gain targets.
-    signal=line_signal(raw.flatten(0,1),net.mr)
+    signal=(net.observation(raw.flatten(0,1)) if hasattr(net,'observation')
+            else line_signal(raw.flatten(0,1),net.mr))
     truth=ld(signal).reshape(n,b,2,net.spec.bins,net.width)
     for start in range(0,n,SPAN):
         count=min(SPAN,n-start)
@@ -74,13 +77,17 @@ def train_batch(net,opt,raw,y,lens,epoch,epochs,ib,nb,steps,amp,warm):
                 parts=net.flow.losses(belief,ctx,mask,label,nxt,warm=t>0)
                 fm=parts[:,0]+parts[:,1]+.1*(parts[:,2]+parts[:,3])
                 def mse(u,v):return 4*(u-v).square().mean((1,2))
-                rec=mse(s.image,y[t])
-                delay=mse(late,y[t-1]) if t>=2 else live*0.
-                forecast=mse(pred,y[t]) if t else live*0.
+                if getattr(net,'fixed_reader',False):
+                    rec=delay=forecast=live*0.
+                else:
+                    rec=mse(s.image,y[t])
+                    delay=mse(late,y[t-1]) if t>=2 else live*0.
+                    forecast=mse(pred,y[t]) if t else live*0.
                 head=live*0.
                 if learn and t>=2 and (t+epoch+ib)%4==0:
                     ids,reward=net.gain(raw_t,y[t],y[t-1],mask,prev,mem,eps,ix,draw)
-                    scores=score.gather(1,ids)
+                    scores=(net.exchange_logits(score,mask,ids) if hasattr(net,'exchange_logits')
+                            else score.gather(1,ids))
                     avg=scores.mean(1,keepdim=True)
                     err=(scores-avg-reward).square().mean(1)+.1*avg[:,0].square()
                     head=2.*err
@@ -188,17 +195,20 @@ def evaluate(net,root,test,device,dst):
                   width=row['width'],lines=row['lines'],arm='random' if c else 'active',
                   actual=float(m.float().mean()),coverage=float(m.any(0).float().mean()),
                   overlap=float((m[1:]&m[:-1]).sum(-1).float().mean()/row['lines']))
-            for mode,w in (('now',a),('lag',b),('raw',ref)):
+            fixed=getattr(net,'fixed_reader',False)
+            modes=(('now',a),('raw',ref)) if fixed else (('now',a),('lag',b),('raw',ref))
+            for mode,w in modes:
                 r.update({mode+'_'+k:v for k,v in measures(w,truth).items()})
                 if not net.mr:
                     r[mode+'_unmeasured_mae']=float(((w.clamp(0,1)-truth).abs()*(~m[:,None])).mean()/(1-r['actual']))
             if not c and elapsed and lat:
                 r.update({'now_'+key:v for key,v in elapsed.items()})
-                r.update({'lag_'+key:v for key,v in lat.items()})
+                if not fixed:r.update({'lag_'+key:v for key,v in lat.items()})
             selection.append({'key':k,'arm':r['arm'],'mask':np.packbits(m.cpu().numpy(),axis=-1).tobytes().hex()})
             results.append(r)
             if not c and i in (0,len(test)//2):
                 t=len(m)//2
-                examples.append(dict(key=k,t=t,images=torch.stack([truth[t],ref[t],a[t],b[t]]).clamp(0,1).cpu().numpy(),mask=m.cpu().numpy()))
+                frames=[truth[t],ref[t],a[t]] if fixed else [truth[t],ref[t],a[t],b[t]]
+                examples.append(dict(key=k,t=t,images=torch.stack(frames).clamp(0,1).cpu().numpy(),mask=m.cpu().numpy()))
     for j,entry in enumerate(examples):np.savez_compressed(dst/('example%d.npz'%j),**entry)
     return results,selection
