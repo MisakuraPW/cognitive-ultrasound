@@ -11,6 +11,7 @@ cpus=4; gpu=(); limit=03:00:00
 case "$task" in
   inventory|echo) module=inputs ;;
   e7|e8|e7wide|e8wide|e8r) module=probes; cpus=6 ;;
+  evidence) module=diagnose; cpus=6 ;;
   rfpack|mrpack) module=transfer_data; cpus=6; limit=06:00:00 ;;
   rftrain*|mrtrain*|echotd*) module=transfer; cpus=3; gpu=(--gres=gpu:1); limit=12:00:00 ;;
   *) exit 2 ;;
