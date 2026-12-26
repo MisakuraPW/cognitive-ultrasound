@@ -27,9 +27,10 @@ def links(token, rows):
                         headers={'Authorization':'Bearer '+token},
                         json={'requestedFiles':files,'includePreSignedURLs':True,
                               'includeFileHandles':True,'includePreviewPreSignedURLs':False})
-    if res.status_code != 200:
+    if res.status_code not in (200,201):
         raise RuntimeError('Synapse HTTP '+str(res.status_code))
-    by_id = {str(x['fileHandleId']):x for x in res.json()['requestedFiles']}
+    entries = res.json()['requestedFiles']
+    by_id = {str(x.get('fileHandleId') or (x.get('fileHandle') or {}).get('id')):x for x in entries}
     out = {}
     for name,e,h in rows:
         x = by_id[h]
