@@ -98,10 +98,12 @@ case "$1" in
         if [[ $arm == warm ]]; then
             env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_resolve                 "$out" "$data" "${suffix%-s*}" "${suffix##*-s}" warm
             [[ -e "$out/complete.json" ]]
+            "$root/envs/fast-belief/bin/python" -B -m cognitive_ultrasound.job_archive pack "$out" --snapshot "$archive" runtime "$4" || echo "ARCHIVE_WARNING $out" >&2
             # New process, independent output and lock, same immutable snapshot.
             exec bash "$out/runtime/scripts/seu_resolve.sh" run "risk-$suffix" "$rev" "$4" "$key" "$key"
         fi
-        exec env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_resolve             "$out" "$data" "${suffix%-s*}" "${suffix##*-s}" "$arm" "${args[@]}"
+        env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_resolve             "$out" "$data" "${suffix%-s*}" "${suffix##*-s}" "$arm" "${args[@]}"
+        "$root/envs/fast-belief/bin/python" -B -m cognitive_ultrasound.job_archive pack "$out" --snapshot "$archive" runtime "$4" || echo "ARCHIVE_WARNING $out" >&2
         ;;
     *) exit 2 ;;
 esac

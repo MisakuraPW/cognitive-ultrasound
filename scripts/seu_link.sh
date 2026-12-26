@@ -85,7 +85,8 @@ case "$1" in
         export CUBLAS_WORKSPACE_CONFIG=:4096:8
         echo "LINK_RUN job=$SLURM_JOB_ID rev=$rev choice=$choice output=$out"
         nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
-        exec env -u LD_LIBRARY_PATH "$root/envs/fast-belief/bin/python" -u -m cognitive_ultrasound.field_link_fit "$out" "$data" "$choice" "$arm"
+        env -u LD_LIBRARY_PATH "$root/envs/fast-belief/bin/python" -u -m cognitive_ultrasound.field_link_fit "$out" "$data" "$choice" "$arm"
+        "$root/envs/fast-belief/bin/python" -B -m cognitive_ultrasound.job_archive pack "$out" --snapshot "$archive" runtime "$4" || echo "ARCHIVE_WARNING $out" >&2
         ;;
     *) exit 2 ;;
 esac

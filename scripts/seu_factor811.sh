@@ -112,6 +112,9 @@ run)
     exec 9>"$base/.summary"
     flock 9
     "$py" -u -m cognitive_ultrasound.field_factorial summarize "$base"
+    flock -u 9
+    "$py" -B -m cognitive_ultrasound.job_archive pack "$out/gain" || echo "ARCHIVE_WARNING $out/gain" >&2
+    "$root/envs/fast-belief/bin/python" -B -m cognitive_ultrasound.job_archive pack "$out" --snapshot "$archive" runtime "$4" --marker summary.json || echo "ARCHIVE_WARNING $out" >&2
     ;;
 *) exit 2 ;;
 esac

@@ -60,4 +60,5 @@ fi
 echo "START $task $rev $SLURM_JOB_ID $out $(date -Iseconds)"
 "$HOME/casl/envs/fast-belief/bin/python" -u -m "meas27.$module" "$task" "$out"
 test -s "$out/ok.json"
+"$HOME/casl/envs/fast-belief/bin/python" -B -m cognitive_ultrasound.job_archive pack "$out" --marker ok.json --snapshot "$root/$rev.tar" run "$4" || echo "ARCHIVE_WARNING $out" >&2
 echo "SUCCESS $task $(date -Iseconds)"

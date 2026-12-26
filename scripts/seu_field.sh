@@ -141,8 +141,9 @@ case "$1" in
             exec env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_response \
                 "$out" "$data" "${tag%-j*}" "${tag##*-j}"
         fi
-        exec env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_train \
+        env -u LD_LIBRARY_PATH "$py" -u -m cognitive_ultrasound.field_train \
             "$out" "$data" "${tag%-s*}" "${tag##*-s}"
+        "$root/envs/fast-belief/bin/python" -B -m cognitive_ultrasound.job_archive pack "$out" --snapshot "$archive" runtime "$4" || echo "ARCHIVE_WARNING $out" >&2
         ;;
     *) exit 2 ;;
 esac

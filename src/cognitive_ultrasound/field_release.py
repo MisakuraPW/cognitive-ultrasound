@@ -18,6 +18,9 @@ from .field_data import sha, load
 
 
 def read(folder,name):
+    if Path(folder).name == 'test-cases':
+        from .job_archive import read_case
+        return read_case(folder, name)
     return json.loads((Path(folder)/name).read_text(encoding="utf-8"))
 
 
