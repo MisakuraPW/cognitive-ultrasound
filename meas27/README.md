@@ -12,6 +12,7 @@ This directory isolates the E7 and E8 probes from the teacher-free TD replay. On
 | e8wide | 2100862 | 33664a5 | Rank refresh, complete mask |
 | e8r | 2100888 | 59e8bb4 | Rank refresh after conditioning the unknown public summary on the lagged reading |
 | evidence | 2101061 | 2257a69 | Outcome by switch direction, scalar features and preference calibration |
+| teaser | 2101724 | b40aed9 | Matched validation moments and paired replay with a fixed linear interpolator |
 | rfpack, mrpack | 2100923, 2100924 | 854e13c | Measurement-domain inputs, targets, file-level MRI allocation |
 | mrtrain, rftrain-abcdef | 2101020, 2101021 | 57e37e9 | Per-model fitting, validation lock, frozen test and random-action replay |
 
@@ -26,6 +27,12 @@ Events use t−2, t−1 and t as a sparse history, with a decision before t+1. T
 A two-way video split of train uses one half for the readouts and the other for the decision models, then reverses roles. Training weights give each video equal mass. E8 estimates rank tables from the whole train split, with fractional bin-boundary mass and two fixed seeds for ties. In each history class, both branches share post-measurement conditional marginal quantiles. The coupling varies. At decision time, possible public readouts are integrated out. All calibration thresholds use training support only. Event-weighted E8 tables and video-weighted evaluation estimate distinct quantities. Decisions are always scored on separate videos. Test has been used in earlier exploratory analyses.
 
 Uncertainty intervals sample whole videos with replacement after averaging within each video across time, folds, depth and geometry. Relative improvement equals the paired difference of means divided by the reference mean. Values can be negative. No multiplicity adjustment or patient-identity claim is made.
+
+## Opening figure
+
+The pixel replay in teaser.py is a distinct companion to the E7 contrast experiment. It fixes one geometry (37, 74) and 24 depth bins (40 through 63). The two policies fit a regularized regression of the B-minus-A loss on features of the four measured anchors, before and after including the latest echoes. The interpolation ruler and the two candidate masks are frozen. All 96 targets lie on the same four hidden neighboring lines. A visible-score match identifies two opposite switches in a single validation cine. The match only uses predicted margins and a minimum separation of five frames. The training quartile threshold and the two validation times are logged. Validation case selection does not use the loss of either future branch.
+
+Run the meas27.graphics.teaser module on the local verified bundles. The left of the figure shows only the anchor echoes and the fixed plan. The right uses the retrospective next-frame reference and two unselected/selected candidate errors with common scaling. The code verifies the 96 pixel values independently from the reference. Figures use the rendered coordinates -45 to +45 degrees and a fixed intensity range. The selected measurements alone determine the local estimates. The two examples do not represent the full test distribution.
 
 ## Transfer scope
 
