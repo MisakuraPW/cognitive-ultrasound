@@ -43,11 +43,11 @@ def sector(raw,scale):
     return np.stack([val,val,val,vis],axis=2).clip(0,1)
 
 class Art:
-    def __init__(self,height,cn=False):
+    def __init__(self,height,cn=False,width=W):
         self.height=height;self.cn=cn;self.texts=[]
-        self.fig=plt.figure(figsize=(W/72.,height/72),dpi=144)
+        self.fig=plt.figure(figsize=(width/72.,height/72),dpi=144)
         self.ax=self.fig.add_axes([0,0,1,1])
-        self.ax.set(xlim=(0,W),ylim=(height,0),aspect='equal');self.ax.axis('off')
+        self.ax.set(xlim=(0,width),ylim=(height,0),aspect='equal');self.ax.axis('off')
     def lang(self,en,cn):return cn if self.cn else en
     def text(self,x,y,s,size=8.5,color=INK,bold=False,align='center',**kw):
         obj=self.ax.text(x,y,s,fontsize=size,color=color,ha=align,va='center',

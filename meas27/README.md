@@ -15,6 +15,9 @@ This directory isolates the E7 and E8 probes from the teacher-free TD replay. On
 | teaser | 2101724 | b40aed9 | Matched validation moments and paired replay with a fixed linear interpolator |
 | rfpack, mrpack | 2100923, 2100924 | 854e13c | Measurement-domain inputs, targets, file-level MRI allocation |
 | mrtrain, rftrain-abcdef | 2101020, 2101021 | 57e37e9 | Per-model fitting, validation lock, frozen test and random-action replay |
+| mraudit, rfaudit | 2103354, 2103418 | 5857f3c | Check test allocation, per-frame masks, validation lock and timing receipts |
+
+The two training jobs were pending in gpuB and were reassigned to miggpuB under their existing job IDs. Both executed on NVIDIA H100 80GB HBM3 MIG 3g.40gb instances. All figures use observed runtime hardware from the weight receipts.
 
 The original narrow E8 job 2100861 stopped on a nearly empty training stratum (one observation). Its partial results are excluded. With the relative anchor feature in e8r, all cells have at least 705 events and the predeclared merge fallback never runs. No outcome-dependent masking, teacher distillation or regular rotating line template is used.
 
@@ -46,5 +49,11 @@ The audit verifies every mask and its padding, mandatory ACS coverage, initial a
 ## Reproduction
 
 Run with PYTHONPATH containing src and the repository root. Python tests use unittest discovery under meas27. The training environment uses PyTorch, numpy, h5py and PyYAML, with the matching Blosc HDF5 plugin for the official IQ release. Plotting requires Matplotlib and a Chinese font. With M27_REPORT pointing at the local evidence folder containing data, run the modules meas27.graphics.records, meas27.graphics.figures and meas27.graphics.mechanism in order. Use a browser with print styles and background images enabled to export each self-contained HTML. The included print.cjs uses an isolated Chromium process and checks pagination and overflow.
+
+For Figure 1, also run meas27.graphics.teaser followed by meas27.graphics.onecol before meas27.graphics.mechanism. Both layouts use the same four unseen lines. The optional narrow layout is 3.25 inches wide. The article illustrations use real held-out EchoNet measurements and pixel errors in a retrospective line-sampling simulation.
+
+For the cross-domain report run meas27.graphics.records, meas27.graphics.transfer_tables, meas27.graphics.positions, meas27.graphics.transfer_fig, and meas27.graphics.transfer_pages. The group reducer checks the acquisition index hash, masks, selected epochs, training receipts and every test sequence. The sequence-averaged GPU timings exclude physical waiting, raw input packing and reference computation. Effective processing FPS uses all frames divided by their total timed duration. The wall times include the first model step of each sequence. No end-to-end scanner FPS estimate is intended.
+
+The post hoc position summary re-reads the original packed masks (tracemask.tgz). It excludes the shared initial frame and omits required MRI calibration lines from each free-budget statistic. It reports the share of free choices near the center, the share at the two endpoints, the longest contiguous unmeasured gap and eight-frame coverage. Fixed positions and overlap may explain part of an observed difference between policies. These summaries do not establish a causal role for any one statistic.
 
 Do not redistribute raw clinical scans or credentials in the repository. The local plotting bundle contains aggregated records and compact display panels, with no raw channel arrays or model parameters.

@@ -1,4 +1,5 @@
-from .layout import table,graphic,insight,cols,note,metric,doc
+import base64
+from .layout import table,graphic,insight,cols,note,metric,doc,ROOT
 from .records import score,data,evi,binding,td,earlier,VERSIONS,PAIRS
 
 def build():
@@ -16,6 +17,13 @@ def build():
                 rows.append([tag+' · '+PAIRS[k],*(f'{m[a]*1000:.5f}' for a in ('geometry','past','latest')),
                     pct(m['switch']),*gain(delta),str(round(delta['improved']*500))+'/500'])
         return rows
+    picture=base64.b64encode((ROOT/'Figure1'/'Fig1_zh.png').read_bytes()).decode('ascii')
+    page('论文首图　 /　 同一段心超，两次选择','还剩一条扫描线，新回波会把它引向哪里？',
+         '两次都已指定下一帧的 13 个位置。剩下的一条，第 20 帧从 B 改选 A，第 33 帧从 A 改选 B。两次都只用虚线左侧的读数。',
+         '<figure><img style="height:415px" alt="当前可见的四列回波改变下一帧选择。事后回放两次都降低了相邻列插值误差。" src="data:image/png;base64,'+picture+'"></figure>'+
+         note('同一段验证视频。黑框标出新读数，实线和彩框标出新选择。右侧把两种动作放回下一帧，统一核对四条未采列的 96 个像素。颜色越亮，绝对误差越大。示例按决策时的分数选定，没有用事后误差挑选。')+
+         insight('<b>这种改选有多常见？</b> 500 段测试视频等权平均，3.38% 的时刻会改选，局部像素均方误差下降 0.35%。下页改为预测浅层与深层的亮度差，和这里的像素插值分开报告。'),
+         'EchoNet-Dynamic · 图像域模拟采集　　作业 2101724　　　来源　Figure1 / 表 21、22')
     page('实验记录　 /　 EchoNet-Dynamic','刚刚读到的内容，会改变下一次采集吗？',
       '固定历史掩膜和下一帧预算，观察读数会不会改变选择，再用同一套预测规则核对这次换选的后果。',
       metric([('单条候选 · 加入本次读数','8.89%','发生换选，局部误差降 1.48%'),
@@ -25,7 +33,7 @@ def build():
       table(['数据与候选','只看几何','较早历史','再加本次读数','换选比例','误差降幅','95% 区间（%）','获益视频'],e7rows(),'s')+
       note('表中误差为浅深对比的均方误差（MSE × 1,000）。降幅以较早历史为参照。时间、几何和深度先在每个视频内汇总，再对视频等权平均。两种候选的目标位置不同，绝对误差只在同一行内比较。')+
       cols('E7　新读数能改变行动','测试集里，单条和整组分别有 378 段、392 段视频降低了局部误差。向左、向右换选都能看到收益。','E8　更新关联的收益有边界','保持各位置的边际分布相同，更新配对使条件预测更准。交给固定读出器后，换选的平均收益略为负。')+
-      insight('两项探针都只用真实稀疏读数和统计估计，不依赖 CASL 教师或流匹配网络。第 9 页另列已经训练的 TD 系统。'),
+      insight('两项探针都只用视频上的稀疏读数和统计估计，不依赖 CASL 教师或流匹配网络。第 10 页另列已经训练的 TD 系统。'),
       '全片　6,985 段训练　/　500 段验证　/　500 段测试　　　来源　03–07 表 · 2026 年 12 月')
     page('E7　/　 测量时钟与反事实回放','每次选择前，先把能看到的内容划清楚',
       '在时刻 t 作决定，下一帧只能测 14 条。候选 A 与 B 共用历史，评判它们的四个位置在两种方案中都不会被测到。',

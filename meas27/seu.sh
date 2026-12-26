@@ -23,7 +23,7 @@ if [[ $mode == submit ]]; then
   [[ $(git -C "$repo" rev-parse HEAD) == "$rev" ]]
   q=$4; mkdir -p "$root"
   case "$q-$cpus" in
-    6240-36C-192G-[46]|6126-24C-192G-[46]|gpuB-3|gpu-L20-3|gpu-A6000-3|gpu_4090D_low-3|gpu_v100-3|gpu_v100_low-3) ;;
+    6240-36C-192G-[46]|6126-24C-192G-[46]|gpuB-3|miggpuB-3|gpu-L20-3|gpu-A6000-3|gpu_4090D_low-3|gpu_v100-3|gpu_v100_low-3) ;;
     *) exit 3 ;;
   esac
   exec 7>"$root/.submit"; flock 7

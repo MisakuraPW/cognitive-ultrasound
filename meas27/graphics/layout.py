@@ -26,6 +26,10 @@ td:first-child{color:#214161;font-weight:600}
 td.win{background:#E8F5F3;color:var(--green);font-weight:700}
 table.s{font-size:15.3px}
 .s th,.s td{padding:5px 10px}
+table.tight{line-height:1.29;margin:11px 0}
+.tight th,.tight td{padding:2px 10px}
+.tight tr:nth-child(6n+1) td{border-top:1.5px solid #8faebf}
+.tight tr:nth-child(2n) td{background:#f2f7f8}
 .text tbody td{text-align:left;white-space:normal}
 .text thead th{text-align:left}
 figure{margin:8px 0 12px}
@@ -46,9 +50,9 @@ figcaption,.note{font-size:14.7px;line-height:1.6;color:#536A7D;margin:8px 0 0}
 .tag{font:600 15.5px Arial;color:var(--blue);letter-spacing:1.3px}
 .warn{color:var(--warn);font-weight:700}
 .math{font-family:Cambria,Georgia,"Microsoft YaHei",serif;letter-spacing:.2px;font-size:21.4px}
-#p5 img{max-height:218px} #p7 img{max-height:171px}
-#p4 img{max-height:303px} #p9 img{max-height:181px}
-#p9 .lead{font-size:17px} #p9 .insight{font-size:16.8px}
+.echo#p6 img{max-height:218px} .echo#p8 img{max-height:171px}
+.echo#p5 img{max-height:303px} .echo#p10 img{max-height:181px}
+.echo#p10 .lead{font-size:17px} .echo#p10 .insight{font-size:16.8px}
 #p1 .lead{font-size:18px} #p1 .note{line-height:1.48} #p1 .insight{margin-top:11px}
 @page{size:1200px 848px;margin:0}
 @media print{
@@ -80,6 +84,8 @@ def doc(stem,series,pages):
     body=''
     for i,(tag,title,lead,main,foot) in enumerate(pages):
         body+=f'<article class="page" id="p{i+1}"><header><b>认知超声　 /　{series}</b><span>{tag}</span></header><main><h1>{title}</h1><p class="lead">{lead}</p>'+main+f'</main><footer><span>{foot}</span><b>{i+1:02}　/　{len(pages):02}</b></footer></article>'
+    if stem.startswith('01_'):
+        body=body.replace('class="page"','class="page echo"')
     script="""<script>function fit(){document.body.style.zoom=String(Math.min(1,window.innerWidth/1200))}fit();addEventListener('resize',fit);addEventListener('beforeprint',()=>{document.body.style.zoom=1});addEventListener('afterprint',fit)</script>"""
     (ROOT/(stem+'.html')).write_text('<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+series+'</title><style>'+CSS+'</style></head><body>'+body+script+'</body></html>',encoding='utf8')
     print(stem,len(pages))
