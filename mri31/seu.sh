@@ -17,8 +17,8 @@ export TMPDIR="$base/tmp"
 gpu=(); cores=3; limit=24:00:00
 case "$task" in
  pack) cores=6; limit=02:00:00 ;;
- report) limit=00:30:00 ;;
- mixed|past|pilot|joint|wide|point|blind|geom|phase|pair|echo-free) gpu=(--gres=gpu:1) ;;
+ report) gpu=(--gres=gpu:1); limit=06:00:00 ;;
+ mixed|past|pilot|joint|wide|point|blind|geom|pair) gpu=(--gres=gpu:1) ;;
  *) exit 2 ;;
 esac
 if [[ $action == submit ]]; then
@@ -26,7 +26,8 @@ if [[ $action == submit ]]; then
   [[ $(git -C "$repo" rev-parse HEAD) == "$rev" ]]
   git -C "$repo" diff --quiet "$rev" -- mri31/seu.sh
   if (( ${#gpu[@]} )); then
-    [[ $q =~ ^(miggpuB|gpuB|gpu-L20|gpu-A6000)$ && -f "$repo/mri31/run.py" && $# -ge 1 ]]
+    [[ $q =~ ^(miggpuB|gpuB|gpu-L20|gpu-A6000)$ && -f "$repo/mri31/run.py" && -s "$base/pack/ok.json" ]]
+    if [[ $task == report ]]; then [[ $# == 9 && -f "$repo/mri31/report.py" ]]; fi
   else
     [[ $q =~ ^(6126-24C-192G|6240-36C-192G)$ ]]
   fi
