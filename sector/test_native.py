@@ -5,6 +5,7 @@ import numpy as np
 from .common import Fan, display, finish, complete
 from .native import beam, ordered_r, compare
 from .official import grid_axes, spec
+from .paired import regrid, relative, shifts, support
 from meas28.acoustics import receiver, geometry, reduce_axis, rf_z
 
 
@@ -56,6 +57,25 @@ class Tests(unittest.TestCase):
             for k in range(2):
                 np.testing.assert_allclose(reduce_axis(rf_z(np.abs(z[k])),160),
                                           old[2+k],atol=1e-5)
+
+    def test_paired(self):
+        z=np.linspace(.001,.105,400)
+        a=np.linspace(-.55,.55,18)
+        short=support([z,np.linspace(0,.09,202)])
+        self.assertTrue(short[0]>=z[0] and short[-1]<=.09)
+        sample=2*z[:,None]+a
+        np.testing.assert_allclose(regrid(sample[None],z,a,short,a)[0],
+                                   2*short[:,None]+a,atol=1.e-7)
+        with self.assertRaises(ValueError):
+            regrid(sample[None],z,a,z-.001,a)
+        x=np.random.default_rng(9).random((4,len(z),len(a)))
+        m=relative(x,x*4)
+        self.assertAlmostEqual(m['gain'],.25)
+        self.assertAlmostEqual(m['r'],1.)
+        self.assertLess(m['calibrated_rel'],1.e-6)
+        for region in shifts(x,np.roll(x,-3,axis=1),z):
+            for part in region:
+                self.assertAlmostEqual(part['lag_mm'],-3*(z[1]-z[0])*1000)
 
     def test_levels_alignment_and_receipt(self):
         np.testing.assert_allclose(display(np.array([0,.001,.01,.1,1.]),1),
