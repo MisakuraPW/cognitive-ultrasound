@@ -1,0 +1,1 @@
+"""Full aperture imaging studies."""
