@@ -50,7 +50,7 @@ class Dual(nn.Module):
                         (s.age/32)[:,None,None].expand_as(pos),pos],1)
         return merge((ld(s.image)+self.forecast(feat)).clamp(-1.5,1.5))
 
-    def forward(self,y,m,z,state=None,delayed=True):
+    def forward(self,y,m,z,state=None,delayed=True,*,evidence=None):
         b=len(y)
         h,w=y.size(-2)//2,y.size(-1)
         pos=self.depth.expand(b,1,h,w)
@@ -80,6 +80,9 @@ class Dual(nn.Module):
             fm=torch.stack([mu,dm,obs_err,sd],1)
         fine=self.inp(torch.cat([s.history,frame,pos,s.last,field(s.age/32),dist,
                                  fm,ld(base),nu,ld(s.image),s.h],1))
+        if evidence is not None:
+            if evidence.shape!=fine.shape:raise ValueError("misaligned receiver evidence")
+            fine=fine+evidence
         features=fine+F.interpolate(self.up(self.down(fine)),size=(h,w),mode="bilinear",align_corners=False)
         gate,value=self.cell(torch.cat([features,s.h],1)).chunk(2,1)
         h=s.h+gate.sigmoid()*(value.tanh()-s.h)

@@ -32,6 +32,8 @@ def batches(rows,epoch):
     return groups
 
 def batch_data(path,rs,device):
+    if hasattr(path,'batch'):
+        return path.batch(rs,device)
     t=max(i['frames'] for i in rs); b=len(rs); h,w=rs[0]['height'],rs[0]['width']
     mr=rs[0]['anchors']>0
     c=max(i['coils'] for i in rs) if mr else 6
@@ -155,7 +157,12 @@ def run_sequence(net,x,seed,control=False,delayed=True,timing=False):
             'select_mask_ms':float(pick[1:].mean()),'wall_s':elapsed,'fps':len(x)/elapsed}
     m=torch.stack(masks)
     if (m.sum(-1)!=net.spec.lines).any() or (net.required&~m).any():raise ValueError('measurement count')
-    return torch.stack(images),torch.stack(late),torch.stack(refs),m,times
+    # Some replay banks can compute a same-mask reference off the timed path.
+    if hasattr(net,'reference'):
+        ref=net.reference(x,m)
+    else:
+        ref=torch.stack(refs)
+    return torch.stack(images),torch.stack(late),ref,m,times
 
 @torch.no_grad()
 def validation(net,root,val,device):
@@ -200,6 +207,9 @@ def evaluate(net,root,test,device,dst):
             for mode,w in modes:
                 r.update({mode+'_'+k:v for k,v in measures(w,truth).items()})
                 if not net.mr:
+                    if getattr(net,'enforce_measured',False):
+                        r[mode+'_acquired_max_error']=float(((w-truth).abs()*m[:,None]).max())
+                        if r[mode+'_acquired_max_error']>1e-6:raise ValueError('inconsistent active line')
                     r[mode+'_unmeasured_mae']=float(((w.clamp(0,1)-truth).abs()*(~m[:,None])).mean()/(1-r['actual']))
             if not c and elapsed and lat:
                 r.update({'now_'+key:v for key,v in elapsed.items()})
