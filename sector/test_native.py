@@ -4,6 +4,7 @@ import tempfile
 import numpy as np
 from .common import Fan, display, finish, complete
 from .native import beam, ordered_r, compare
+from .official import grid_axes, spec
 from meas28.acoustics import receiver, geometry, reduce_axis, rf_z
 
 
@@ -18,8 +19,28 @@ class Tests(unittest.TestCase):
         self.assertGreater(f(np.broadcast_to(a,f.shape))[50,110],0)
         xyz = np.stack([r[:,None]*np.sin(a),y[:31,:7]*0,r[:,None]*np.cos(a)],-1)
         np.testing.assert_allclose(ordered_r(xyz,a,r)[0],r)
+        ru,au,err=grid_axes(xyz)
+        np.testing.assert_allclose(ru,r)
+        np.testing.assert_allclose(au,a)
+        self.assertLess(err,1e-9)
+        with self.assertRaises(ValueError):
+            grid_axes(xyz+0.005)
         with self.assertRaises(ValueError):
             Fan(a[::-1],r)
+
+    def test_config(self):
+        cfg,_,track=spec('zea-fund')
+        ab,_,other=spec('zea-ray')
+        self.assertEqual(track,other)
+        self.assertTrue(ab['parameters'].pop('enable_scanline'))
+        self.assertEqual(cfg['parameters'],ab['parameters'])
+        a,b=(q['pipeline']['operations'] for q in (cfg,ab))
+        self.assertEqual(a[:5],b[:5])
+        self.assertEqual(a[6:],b[6:])
+        self.assertTrue(a[5]['params']['enable_pfield'])
+        self.assertTrue(b[5]['params']['enable_aligned_apodization'])
+        self.assertEqual(spec('zea-harm')[0]['parameters']['pixels_per_wavelength'],4)
+        self.assertNotIn('demodulate',str(spec('zea-tech')[0]))
 
     def test_full_signal_matches_old_receiver(self):
         rng=np.random.default_rng(811)

@@ -8,8 +8,8 @@ base="/seu_nvme/home/chenchuan/$(id -un)/casl/jobs/sector29"
 [[ $rev =~ ^[a-f0-9]{40}$ && $task =~ ^[a-z0-9-]+$ ]]
 gpu=()
 case "$task" in
-  tech|tue) cpus=6; module=native; limit=03:00:00 ;;
-  zea-*) cpus=3; module=official; limit=10:00:00; gpu=(--gres=gpu:1) ;;
+  tech|tue|tech-r*|tue-r*) cpus=6; module=native; limit=03:00:00 ;;
+  zea-tech*|zea-fund*|zea-harm*|zea-ray*) cpus=3; module=official; limit=12:00:00; gpu=(--gres=gpu:1) ;;
   *) exit 2 ;;
 esac
 name="s29-$task"
@@ -51,9 +51,10 @@ mkdir -p "$TMPDIR" "$XDG_CACHE_HOME" "$KERAS_HOME" "$MPLCONFIGDIR"
 export HDF5_PLUGIN_PATH="$flow/lib/python3.12/site-packages/hdf5plugin/plugins"
 py="$flow/bin/python"
 if [[ $module == official ]]; then
+  export KERAS_BACKEND=jax
   source sector/gpu.sh
 fi
 echo "START $task $rev $(date -Iseconds)"
-"$py" -u -m "sector.$module" "$task" "$dir"
+"$py" -u -m "sector.$module" "${task%%-r[0-9]*}" "$dir"
 test -s "$dir/ok.json"
 echo "SUCCESS $task $(date -Iseconds)"
