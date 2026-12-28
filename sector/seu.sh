@@ -4,7 +4,7 @@ umask 077
 action=$1 task=$2 rev=$3
 root="$HOME/casl"
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-base="$root/jobs/sector29"
+base="/seu_nvme/home/chenchuan/$(id -un)/casl/jobs/sector29"
 [[ $rev =~ ^[a-f0-9]{40}$ && $task =~ ^[a-z0-9-]+$ ]]
 gpu=()
 case "$task" in
@@ -46,6 +46,8 @@ mkdir -p code; cd code; tar xf "$base/$rev.tar"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH="$PWD:$PWD/src"
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg
 flow="$root/envs/flow-zea018-jax0102"
+export XDG_CACHE_HOME="$dir/cache" KERAS_HOME="$dir/keras" MPLCONFIGDIR="$dir/mpl" NUMBA_CACHE_DIR="$dir/numba" TMPDIR="$dir/tmp"
+mkdir -p "$TMPDIR" "$XDG_CACHE_HOME" "$KERAS_HOME" "$MPLCONFIGDIR"
 export HDF5_PLUGIN_PATH="$flow/lib/python3.12/site-packages/hdf5plugin/plugins"
 py="$flow/bin/python"
 if [[ $module == official ]]; then
