@@ -17,7 +17,7 @@ export TMPDIR="$base/tmp"
 gpu=(); cores=3; limit=24:00:00
 case "$task" in
  pack) cores=6; limit=02:00:00 ;;
- report) gpu=(--gres=gpu:1); limit=06:00:00 ;;
+ report|probe) gpu=(--gres=gpu:1); limit=06:00:00 ;;
  mixed|past|pilot|joint|wide|point|blind|geom|pair) gpu=(--gres=gpu:1) ;;
  *) exit 2 ;;
 esac
@@ -28,6 +28,7 @@ if [[ $action == submit ]]; then
   if (( ${#gpu[@]} )); then
     [[ $q =~ ^(miggpuB|gpuB|gpu-L20|gpu-A6000)$ && -f "$repo/mri31/run.py" && -s "$base/pack/ok.json" ]]
     if [[ $task == report ]]; then [[ $# == 9 && -f "$repo/mri31/report.py" ]]; fi
+    if [[ $task == probe ]]; then [[ $# == 4 && -f "$repo/mri31/probe.py" ]]; fi
   else
     [[ $q =~ ^(6126-24C-192G|6240-36C-192G)$ ]]
   fi
@@ -77,6 +78,8 @@ if [[ $task == pack ]]; then
   "$py" -B -u -m mri31.pack "$dir"
 elif [[ $task == report ]]; then
   "$py" -B -u -m mri31.report "$dir"
+elif [[ $task == probe ]]; then
+  "$py" -B -u -m mri31.probe "$dir"
 else
   "$py" -B -u -m mri31.run "$task" "$dir"
 fi
