@@ -16,7 +16,7 @@ dir="$base/$task"
 archive="$base/$rev.tar"
 resources=(--gres=gpu:1)
 case $task in
-  moments) limit=03:00:00;resources=() ;;
+  moments|projection) limit=03:00:00;resources=() ;;
   echo|roll) limit=16:00:00 ;;
   cine-transport|cine-horizon) [[ -f "$repo/path33/cine.py" ]]; limit=10:00:00 ;;
   *) exit 20 ;;
@@ -24,8 +24,9 @@ esac
 name=p33-$task
 if [[ $mode == submit ]]; then
   part=$4
-  if [[ $task == moments ]]; then
+  if [[ $task == moments || $task == projection ]]; then
     [[ $part == 6126-24C-192G || $part == 6240-36C-192G ]]
+    if [[ $task == projection ]]; then [[ -s "$base/moments/ok.json" ]]; fi
   else
     [[ $part =~ ^(gpuB|miggpuB|gpu-L20|gpu-A6000)$ ]]
   fi
@@ -81,8 +82,8 @@ export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_TH
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/src:$PWD"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 unset LD_LIBRARY_PATH
-if [[ $task == moments ]]; then
+if [[ $task == moments || $task == projection ]]; then
   export M27_ROOT="$shared/jobs/meas27"
-  exec "$py" -u -m path33.moments
+  exec "$py" -u -m "path33.$task"
 fi
 exec "$py" -u -m path33.run "$task"

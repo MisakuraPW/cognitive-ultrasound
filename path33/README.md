@@ -120,3 +120,19 @@ is a mathematical check. A paired affine transport at one step and a direct
 moment map agree in population by construction. None of these facts implies
 one-step sufficiency of the neural image flow. All intervals use video-level
 resampling, conditional on the fitted rules and Monte Carlo averages.
+
+## Projection follow-up motivated by 2128891
+
+This is exploratory. Setting target correlation to zero mechanically favors
+low-variance outputs. Under conditional squared-error projection the opposite
+rule is optimal. Compare high variance of the proposed measurement, high
+variance of the potential readout, reversal of the decorrelated rule, learned
+conditional risk, and a cell-wise linear update with common ridge 0.001.
+Evaluate all rules under the same two readers. The first is the original
+fixed readout. The second fits a linear map of all 14 paid values in each
+condition instead of using the finer history regressors of the fixed reader.
+Neither action sees any of the next measurements, including shared lines,
+until commitment. Reproduce the previous two fixed-reader risks and the
+analytic reverse-choice risk before exporting. Report paired intervals by
+video. This follows inspection of the old splits. It is a probe of a local
+task and is not a selection run for the deployed acquisition policy.
