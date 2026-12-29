@@ -59,3 +59,29 @@ the direct source experiment starts its warm integration at individual old draws
 Local tests: set PYTHONPATH to src and the checkout root, run
 python -m unittest path33.test_path. On the cluster each submission snapshots
 its committed source; outputs remain on the high-speed filesystem.
+
+
+## E4 — prospective decisions on retrospective OCMR, native phase geometry
+
+- The two optional post-lock jobs depend on successful parent training. Use strict
+  commit, weight, epoch and cohort checks. No training. Run on **all** 28/49
+  validation sources/slices and 27/47 test sources/slices. Source-level paired
+  intervals, retaining all phases and receiver channels. Both parents pay for
+  the same initial calibration, so 16x has no subsequent choice. Evaluate
+  nominal 8x at sweep 1 and nominal 4x at sweeps 1, 2 and 3. Report effective R.
+- Change the solver only for the plan at a particular prefix. Project the complex
+  particle mean through the paid sensitivity estimate and the ky Fourier
+  transform. Never infer complex data from magnitude. Keep all phases sealed
+  until each candidate plan is final. No same-phase resampling of previously
+  measured lines. Planner interactions are recomputed for the whole group.
+- Every competing plan is replayed with a **common native** old belief, then
+  its own measurement returns, normal future choices and the frozen whole-cine
+  reader. Deduplicate identical plans at the same prefix. The scored target is
+  terminal full-cycle RSS, with separate errors on Fourier positions missed by
+  both completed branches. Do not infer measurement value from energy alone.
+- Uniform Euler 1/2/4/8 and Heun 2/4/8/16/32 calls. 'global' relabels whole
+  cine trajectories together. 'local' cyclically permutes identities per
+  phase and 'mean' collapses the set **only when planning**. Native cold E4,
+  warm E2. A ranking change at a controlled prefix and long-term changes in
+  quality after all choices vary are separate quantities. This is a simulation,
+  not a claim about delivered scanner timing or a live diagnostic system.

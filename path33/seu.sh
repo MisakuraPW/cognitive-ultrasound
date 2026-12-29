@@ -22,7 +22,7 @@ esac
 name=p33-$task
 if [[ $mode == submit ]]; then
   part=$4
-  [[ $part =~ ^(gpuB|miggpuB|gpu-L20|gpu-A6000)(,(gpuB|miggpuB|gpu-L20|gpu-A6000))*$ ]]
+  [[ $part =~ ^(gpuB|miggpuB|gpu-L20|gpu-A6000)$ ]]
   [[ $(git -C "$repo" rev-parse HEAD) == "$rev" ]]
   git -C "$repo" diff --quiet "$rev" -- path33
   deps=()
@@ -74,4 +74,5 @@ tar xf "$archive"
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/src:$PWD"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
+unset LD_LIBRARY_PATH
 exec "$py" -u -m path33.run "$task"

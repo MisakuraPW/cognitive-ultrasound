@@ -22,7 +22,8 @@ def main(task):
     t0=time.monotonic()
     args=dict(task=task,job=os.environ["SLURM_JOB_ID"],revision=os.environ["P33_REV"],
               device=torch.cuda.get_device_name(),torch=str(torch.__version__),
-              precision="fp32, tf32 disabled",protocol="path33-v1")
+              precision=("fp32, tf32 disabled" if not task.startswith('cine-')
+                         else "native autocast BF16, complex64, tf32 disabled"),protocol="path33-v1")
     print(json.dumps(args),flush=True)
     write_json(out/"plan.json",args)
     if task=="echo":
