@@ -85,3 +85,38 @@ its committed source; outputs remain on the high-speed filesystem.
   warm E2. A ranking change at a controlled prefix and long-term changes in
   quality after all choices vary are separate quantities. This is a simulation,
   not a claim about delivered scanner timing or a live diagnostic system.
+
+
+## Empirical control for E2 and E3 using E7's matched readouts
+
+The CPU job moments works entirely on saved full-fold scalar echo measurements,
+with no teacher, image model, or MRI assumptions. It uses the same 3 angle
+pairs by 3 depth windows, 13+1 and 14-vs-14 plans and four common hidden
+targets as E7. Joint outcome = 8 predictions from candidate A, 8 from B,
+8 common target contrasts (t and t+1). Train the two actual readouts on one
+video fold and estimate conditional moments on the other, reverse, then
+average held-out risks. E8's 9 older histories x 5 innovation bins are fit on
+training anchors. Group assignment for the decision never uses the shared
+t+1 lines or either prospective branch. The fixed decoder sees all paid
+measurements of its own branch during scoring. Every video and eligible
+anchor is used; primary loss is equal-weight local dual MSE. Cases split by
+video. Available history is deliberately coarsened, not a patient posterior.
+
+For squared risk, E[L_B - L_A] is the sum of squared-mean-error difference,
+readout-variance difference and minus twice the difference in covariances
+of each readout with the target. Test this identity directly, hold current
+marginals fixed and substitute old correlation, remove all correlations,
+use only means, and fit direct conditional risk (algebraic positive control).
+The joint law here is in potential-readout coordinates. Dependence between
+A and B alone does not enter the risk of picking just one branch.
+
+Solve conditional affine velocity regressions analytically. Use independent
+and minimum-cost Gaussian couplings, isotropic noise, history centering,
+old covariance, and 25% isotropic covariance refresh. A shared isotropic
+diagonal ridge cancels in the exact gap. Include direct Gaussian sampling
+and direct training-cell resampling at K=4,16,64 (512 Monte Carlo repetitions).
+A conditional mean shift integrates exactly here, so centered vs uncentered
+is a mathematical check. A paired affine transport at one step and a direct
+moment map agree in population by construction. None of these facts implies
+one-step sufficiency of the neural image flow. All intervals use video-level
+resampling, conditional on the fitted rules and Monte Carlo averages.

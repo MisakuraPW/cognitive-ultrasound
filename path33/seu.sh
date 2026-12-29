@@ -14,7 +14,9 @@ mkdir -p "$TMPDIR"
 repo="$base/repo"
 dir="$base/$task"
 archive="$base/$rev.tar"
+resources=(--gres=gpu:1)
 case $task in
+  moments) limit=03:00:00;resources=() ;;
   echo|roll) limit=16:00:00 ;;
   cine-transport|cine-horizon) [[ -f "$repo/path33/cine.py" ]]; limit=10:00:00 ;;
   *) exit 20 ;;
@@ -22,7 +24,11 @@ esac
 name=p33-$task
 if [[ $mode == submit ]]; then
   part=$4
-  [[ $part =~ ^(gpuB|miggpuB|gpu-L20|gpu-A6000)$ ]]
+  if [[ $task == moments ]]; then
+    [[ $part == 6126-24C-192G || $part == 6240-36C-192G ]]
+  else
+    [[ $part =~ ^(gpuB|miggpuB|gpu-L20|gpu-A6000)$ ]]
+  fi
   [[ $(git -C "$repo" rev-parse HEAD) == "$rev" ]]
   git -C "$repo" diff --quiet "$rev" -- path33
   deps=()
@@ -44,7 +50,7 @@ if [[ $mode == submit ]]; then
   fi
   sum=$(sha256sum "$archive"|cut -d' ' -f1)
   msg=$(/usr/bin/sbatch_wrapper --partition="$part" --nodes=1 --ntasks-per-node=1 \
-    --cpus-per-task=3 --gres=gpu:1 --job-name="$name" --time="$limit" \
+    --cpus-per-task=3 "${resources[@]}" --job-name="$name" --time="$limit" \
     "${deps[@]}" --chdir="$base" --output="$base/%x-%j.log" \
     "$repo/path33/seu.sh" run "$task" "$rev" "$sum") || {
       echo "$msg" >&2; exit 5
@@ -75,4 +81,8 @@ export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_TH
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/src:$PWD"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 unset LD_LIBRARY_PATH
+if [[ $task == moments ]]; then
+  export M27_ROOT="$shared/jobs/meas27"
+  exec "$py" -u -m path33.moments
+fi
 exec "$py" -u -m path33.run "$task"
