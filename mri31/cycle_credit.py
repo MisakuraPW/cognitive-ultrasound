@@ -1,6 +1,7 @@
 """Training-only credit from conditional one-line interventions. Only one cine
 per accelerator step, with no mixture of patients or budget protocols."""
 import torch
+from .beat import BeatBudget, acquire_beats
 from torch.nn import functional as F
 from .cycle import (acquire, measured, high_band, mixed_precision,
                     quality_loss, replay)
@@ -60,11 +61,20 @@ def credit_step(net, reader, y, truth, meta, budget, seed, rounds, source, probe
         raise ValueError(source)
     ctr = budget.center(1,y.device)
     with torch.no_grad():
-        ref = acquire(net,y,meta,budget,seed,rounds,probe)
+        beat = isinstance(budget,BeatBudget)
+        if beat and (source!='cycle' or rounds!=budget.beats):
+            raise ValueError('beat credit requires matching full-cycle endpoints')
+        ref = (acquire_beats(net,y,meta,budget,seed,probe) if beat else
+               acquire(net,y,meta,budget,seed,rounds,probe))
         arms = arms_for(ref.probe,seed+19)
         risks = []
         for i,choice in enumerate(arms.unbind(1)):
-            trace = ref if i==0 else acquire(net,y,meta,budget,seed,rounds,probe,choice)
+            if i==0:
+                trace = ref
+            elif beat:
+                trace = acquire_beats(net,y,meta,budget,seed,probe,choice,ref)
+            else:
+                trace = acquire(net,y,meta,budget,seed,rounds,probe,choice)
             old,x,_ = evaluate_trace(net,reader if source=='cycle' else None,
                                      y,trace.mask,ctr,seed,legacy=source=='now',
                                      conditions=source=='cycle')

@@ -12,6 +12,7 @@ from collections import defaultdict
 
 import torch
 
+from .beat import BeatBudget, CyclePolicy, acquire_beats, prefix
 from .cycle import CycleReader, acquire, high_band, quality_loss
 from .cycle_credit import credit_step, evaluate_trace, local_value
 from .run import (INDEX, PROTOCOLS, SEED, Budget, Model, batches, dump,
@@ -22,7 +23,8 @@ from .run import (INDEX, PROTOCOLS, SEED, Budget, Model, batches, dump,
 # arms start from the same Wide and the same locked, conditioned cycle reader.
 POLICIES = {'phase-now':(0,'now'), 'phase-full':(0,'cycle'),
             'seg-now':(2,'now'), 'seg-full':(2,'cycle')}
-TASKS = ('clock','cycle','plain',*POLICIES)
+BEAT = 'beat-full'
+TASKS = ('clock','cycle','plain',BEAT,*POLICIES)
 EPOCHS, MIN_EPOCHS, PATIENCE = 100, 24, 15
 SCHEDULES = (0,1,2)
 
@@ -38,18 +40,19 @@ def locked(folder, kind, parent=None):
     return torch.load(ckpt,map_location='cpu',weights_only=True),lock['sha']
 
 
-def diagnostics(trace, start=0):
+def diagnostics(trace, start=0, *, adaptive_first=False):
     m = trace.mask[:,0]
     high = high_band(m.size(-1),m.device)
     counts = (m & high).sum(-1)
-    k = min(4,len(m)-1)
+    active = slice(0 if adaptive_first else 1,None)
+    k = min(4,len(m[active]))
     return dict(first_phase=start,
                 high_counts_by_order=counts.tolist(),
                 high_counts_by_phase=counts.roll(start,0).tolist(),
                 high_by_sweep=[(v[:,0]&high).sum(-1).tolist() for v in trace.peripheral],
-                no_high_early=(counts[1:k+1]==0).float().mean().item(),
+                no_high_early=(counts[active][:k]==0).float().mean().item(),
                 no_high_late=(counts[-k:]==0).float().mean().item(),
-                unique_high=(m[1:].any(0)&high).sum().item(),
+                unique_high=(m[active].any(0)&high).sum().item(),
                 mask=encode_mask(trace.mask),increments=[encode_mask(v) for v in trace.peripheral])
 
 
@@ -101,6 +104,10 @@ def epoch_plan(rows,task,ep):
     # The four credit arms use the same per-slice rate and intervention phase.
     out = []
     for i,row in enumerate(rows):
+        if task==BEAT:
+            bud = BeatBudget(row['width'],(8,4)[(ep-1+i)%2])
+            out.append((row,bud,bud.beats))
+            continue
         p,r = PROTOCOLS[(ep-1+i)%len(PROTOCOLS)]
         rounds = POLICIES[task][0] if task in POLICIES else SCHEDULES[((ep-1)//6+i)%3]
         out.append((row,Budget(row['width'],r,p),rounds))
@@ -111,6 +118,11 @@ def epoch_plan(rows,task,ep):
 def train_one(net,reader,task,ep,row,raw,meta,budget,rounds):
     seed = key_seed(row['key'])+ep*811
     ctr,y,truth = norm(raw,budget)
+    if task==BEAT:
+        rng = random.Random(seed)
+        probe = (rng.randrange(budget.beats-1),rng.randrange(len(raw)))
+        loss,cost = credit_step(net,reader,y,truth,meta,budget,seed,rounds,'cycle',probe)
+        return loss,(cost[0,1]-cost[0,2]).detach()
     if task in POLICIES:
         rng = random.Random(seed)
         phase = rng.randrange(1,len(raw))
@@ -124,22 +136,37 @@ def train_one(net,reader,task,ep,row,raw,meta,budget,rounds):
 
 @torch.no_grad()
 def assess(net,reader,task,folder,rows,dev,testing=False,mask_cache=None):
-    if mask_cache is not None and (task in POLICIES or testing):
+    beat = task==BEAT
+    if mask_cache is not None and (beat or task in POLICIES or testing):
         raise ValueError('only frozen acquisition in validation can reuse masks')
     net.eval()
     reader.eval()
     logs = []
     schedules = (POLICIES[task][0],) if task in POLICIES else SCHEDULES
+    protocols = [('beat',r) for r in (16,8,4)] if beat else PROTOCOLS
+    if beat:
+        schedules = (None,)
     stats = defaultdict(list)
     for (row,),raw,meta in batches(folder,[[r] for r in rows],dev):
         seed = key_seed(row['key'])
-        for p,r in PROTOCOLS:
-            bud = Budget(row['width'],r,p)
-            ctr,y,truth = norm(raw,bud)
+        if beat:
+            full = BeatBudget(raw.shape[-1],4)
+            ctr,y,truth = norm(raw,full)
+            trajectory = acquire_beats(net,y,meta,full,seed)
+        for p,r in protocols:
+            if beat:
+                bud = BeatBudget(raw.shape[-1],r)
+            else:
+                bud = Budget(row['width'],r,p)
+                ctr,y,truth = norm(raw,bud)
             peak = truth.max().clamp_min(1e-9)
             for rounds in schedules:
                 key = (row['key'],p,r,rounds)
-                if mask_cache is not None and key in mask_cache:
+                if beat:
+                    rounds = bud.beats
+                    tr = prefix(trajectory,bud)
+                    m = tr.mask
+                elif mask_cache is not None and key in mask_cache:
                     m = mask_cache[key].to(dev)
                 else:
                     tr = acquire(net,y,meta,bud,seed,rounds)
@@ -158,7 +185,7 @@ def assess(net,reader,task,folder,rows,dev,testing=False,mask_cache=None):
                         raise ValueError('inconsistent measurements')
                     record = dict(key=row['key'],group=row['group'],scanner=row['scanner'],view=row['view'],
                                   rounds=rounds,frames=len(y),repeats=row['averages'],
-                                  readouts=len(y)*bud.k*row['averages'],**bud.info(),**diagnostics(tr),
+                                  readouts=len(y)*bud.k*row['averages'],**bud.info(),**diagnostics(tr,adaptive_first=beat),
                                   immediate=score(old[0]),lag1=score(old[1]),full=values,dc=dc)
                     if task=='cycle' and r==8:
                         # Avoid changing other phases when estimating the marginal
@@ -169,7 +196,7 @@ def assess(net,reader,task,folder,rows,dev,testing=False,mask_cache=None):
                     logs.append(record)
     summary = {key:{m:macro(v,m) for m in ('psnr','ssim','mae','nmse','temporal_mae')}
                for key,v in stats.items()}
-    if testing and len(logs)!=len(rows)*len(PROTOCOLS)*len(schedules):
+    if testing and len(logs)!=len(rows)*len(protocols)*len(schedules):
         raise ValueError('incomplete test')
     return summary,logs
 
@@ -206,16 +233,21 @@ def run(task,out):
         dump(out/'ok.json',dict(**spec,records=n))
         return
     reader = CycleReader().to(dev)
-    policy = task in POLICIES
+    policy = task in POLICIES or task==BEAT
     if policy:
         frozen,spec['reader_sha'] = locked(base/'cycle','cycle',digest)
         reader.load_state_dict(frozen)
         reader.requires_grad_(False).eval()
+        if task==BEAT:
+            net.policy = CyclePolicy(net.policy).to(dev)
+            spec.update(rounds=(1,2,4),budget='ceil(beat*width/16), centered first',
+                        feedback='sealed whole-cycle, phase 0 included',train_R=(8,4))
         active = net.policy.requires_grad_(True)
     else:
         active = reader
     spec.update(max_epochs=EPOCHS,minimum_epochs=MIN_EPOCHS,patience=PATIENCE,
-                selector='validation source-file macro PSNR, equally weighted protocols and schedules',
+                selector=('source-file macro validation PSNR equally over 8x and 4x' if task==BEAT else
+                          'validation source-file macro PSNR, equally weighted protocols and schedules'),
                 reader=dict(cascades=len(reader.refine),cg=reader.cg,width=24),
                 parameters=sum(x.numel() for x in active.parameters()))
     if (out/'spec.json').exists() and json.loads((out/'spec.json').read_text())!=json.loads(json.dumps(spec)):
@@ -262,7 +294,8 @@ def run(task,out):
         total,skip = [0.,0.],0
         train_s = time.perf_counter()-start
         val,_ = assess(net,reader,task,folder,split['val'],dev,mask_cache=val_cache)
-        score = sum(v['psnr'] for v in val.values())/len(val)
+        eligible = [v['psnr'] for k,v in val.items() if task!=BEAT or k!='beat16_s1']
+        score = sum(eligible)/len(eligible)
         if not math.isfinite(score):
             raise ValueError('invalid validation')
         if score>best:
