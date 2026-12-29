@@ -136,3 +136,21 @@ until commitment. Reproduce the previous two fixed-reader risks and the
 analytic reverse-choice risk before exporting. Report paired intervals by
 video. This follows inspection of the old splits. It is a probe of a local
 task and is not a selection run for the deployed acquisition policy.
+
+## Matched reader follow-up after 2128982
+
+The projection experiment changes both history granularity and the readout.
+Separate these effects on the same split. The primary comparison is the global
+E7 readout using the 36 raw inputs plus 22 deterministic functions against a
+linear readout on the same 36 values fit separately per history cell. Also use
+linear global and expanded cell-wise readouts and two controls with only
+the 14 next readings (cell-specific coefficients implicitly know the cell).
+Fit readers on exactly the same fold, estimate each policy on the opposite
+fold using the same 45-way decision context and actual squared loss, then
+cross every policy with every reader. No selected hyperparameters, same ridge,
+same features known at decision time, same next-read cost and evaluation
+targets, both geometry families. Positive penalty means matching helps.
+Positive interaction is the sum of both matching advantages, not necessarily
+a rank reversal. Prior joint-risk numbers must reproduce. This is still
+exploratory, with test data previously inspected. No further neural model
+selection is made on these videos.
