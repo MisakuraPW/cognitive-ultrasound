@@ -18,6 +18,8 @@ gpu=(); cores=3; limit=24:00:00
 case "$task" in
  pack) cores=6; limit=02:00:00 ;;
  report|probe) gpu=(--gres=gpu:1); limit=06:00:00 ;;
+ clock) gpu=(--gres=gpu:1); limit=04:00:00 ;;
+ cycle|plain|phase-now|phase-full|seg-now|seg-full) gpu=(--gres=gpu:1); limit=3-00:00:00 ;;
  mixed|past|pilot|joint|wide|point|blind|geom|pair) gpu=(--gres=gpu:1) ;;
  *) exit 2 ;;
 esac
@@ -33,6 +35,14 @@ if [[ $action == submit ]]; then
     [[ $q =~ ^(6126-24C-192G|6240-36C-192G)$ ]]
   fi
   if [[ $task == pack ]]; then [[ $# == 0 ]]; fi
+  case "$task" in
+    clock|cycle|plain|phase-now|phase-full|seg-now|seg-full)
+      [[ -s "$base/wide/lock.json" && -s "$base/wide/best.pt" && -f "$repo/mri31/run_cycle.py" ]]
+      if [[ $task == phase-* || $task == seg-* ]]; then
+        [[ -s "$base/cycle/lock.json" || $# -gt 0 ]]
+      fi
+      ;;
+  esac
   deps=()
   if (( $# )); then
     for id in "$@"; do [[ $id =~ ^[0-9]+$ ]]; done
@@ -80,6 +90,8 @@ elif [[ $task == report ]]; then
   "$py" -B -u -m mri31.report "$dir"
 elif [[ $task == probe ]]; then
   "$py" -B -u -m mri31.probe "$dir"
+elif [[ $task =~ ^(clock|cycle|plain|phase-now|phase-full|seg-now|seg-full)$ ]]; then
+  "$py" -B -u -m mri31.run_cycle "$task" "$dir"
 else
   "$py" -B -u -m mri31.run "$task" "$dir"
 fi

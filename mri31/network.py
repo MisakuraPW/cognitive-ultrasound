@@ -118,8 +118,13 @@ class Selector(nn.Module):
         self.relate=nn.Sequential(nn.Conv2d(6,16,1),nn.SiLU(),nn.Conv2d(16,1,1))
         self.pilot=Spatial(8,d,2)
 
-    def forward(self,old,acs,ctr,geom,budget,see,system,pair):
+    def forward(self,old,acs,ctr,geom,budget,see,system,pair,*,acquired=None):
         old=old.stop()
+        # In a later segment, the same phase already has peripheral measurements.
+        # Admit these in the innovation only. Calibration remains ACS-only.
+        visible=ctr if acquired is None else acquired
+        data=reveal(acs,visible)
+        acs=reveal(data,ctr)
         # The past-only arm has no access to the current central readouts.
         s=maps(acs,ctr,old.maps) if see else old.maps
         p=old.forecast
@@ -127,7 +132,7 @@ class Selector(nn.Module):
         q=p.mean(1)
         yp=project_particles(p,s)
         center=yp.mean(1)
-        residual=reveal(acs-center,ctr) if see else torch.zeros_like(acs)
+        residual=reveal(data-center,visible) if see else torch.zeros_like(acs)
         nu=adj(residual,s)
         low=adj(acs,s) if see else torch.zeros_like(q)
         adjustment=self.pilot(torch.cat((frames(q,nu),as_real(low),old.spread[:,None],nu.abs()[:,None]),1))
