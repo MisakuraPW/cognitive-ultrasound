@@ -19,7 +19,7 @@ case "$task" in
  pack) cores=6; limit=02:00:00 ;;
  report|probe) gpu=(--gres=gpu:1); limit=06:00:00 ;;
  clock) gpu=(--gres=gpu:1); limit=04:00:00 ;;
- transport|redraw) gpu=(--gres=gpu:1); limit=3-00:00:00 ;;
+ transport|redraw|horizon|horizon-open) gpu=(--gres=gpu:1); limit=3-00:00:00 ;;
  cycle|plain|phase-now|phase-full|seg-now|seg-full|beat-full) gpu=(--gres=gpu:1); limit=3-00:00:00 ;;
  mixed|past|pilot|joint|wide|point|blind|geom|pair) gpu=(--gres=gpu:1) ;;
  *) exit 2 ;;
@@ -37,7 +37,7 @@ if [[ $action == submit ]]; then
   fi
   if [[ $task == pack ]]; then [[ $# == 0 ]]; fi
   case "$task" in
-    transport|redraw)
+    transport|redraw|horizon|horizon-open)
       [[ $# == 0 && -s "$repo/mri31/transport.py" && -s "$repo/mri31/run_transport.py" ]]
       [[ $(sha256sum "$base/pack/index.json" | cut -d' ' -f1) == 7319781253f33f21bb5a679394013006ae18279e3ae46b138568ef0172948123 ]]
       ;;
@@ -95,7 +95,7 @@ elif [[ $task == report ]]; then
   "$py" -B -u -m mri31.report "$dir"
 elif [[ $task == probe ]]; then
   "$py" -B -u -m mri31.probe "$dir"
-elif [[ $task == transport || $task == redraw ]]; then
+elif [[ $task =~ ^(transport|redraw|horizon|horizon-open)$ ]]; then
   "$py" -B -u -m mri31.run_transport "$task" "$dir"
 elif [[ $task =~ ^(clock|cycle|plain|phase-now|phase-full|seg-now|seg-full|beat-full)$ ]]; then
   "$py" -B -u -m mri31.run_cycle "$task" "$dir"

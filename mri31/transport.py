@@ -5,7 +5,7 @@ Only the simulator, never the acquisition model, can index the data source.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import torch
@@ -22,14 +22,17 @@ class Schedule:
     w: int
     r: int
     lines: int = 0
+    reserved: int = 0
 
     def __post_init__(self):
-        if any(type(a) is not int for a in (self.w, self.r, self.lines)):
+        if any(type(a) is not int for a in (self.w, self.r, self.lines, self.reserved)):
             raise TypeError("integer budget required")
         if self.w < 16 or self.r < 1 or self.r > self.w or self.lines < 0:
             raise ValueError("invalid schedule")
         if self.k > self.w:
             raise ValueError("fixed increments exceed the grid")
+        if not 0 <= self.reserved <= self.q:
+            raise ValueError("invalid ACS reservation")
 
     @property
     def q(self):
@@ -44,14 +47,38 @@ class Schedule:
     def k(self):
         return self.q*self.beats
 
+    @property
+    def acs(self):
+        return self.reserved or self.q
+
     def center(self, b, dev):
-        j = torch.arange(self.w, device=dev) - self.w//2 + self.q//2
-        return ((j >= 0) & (j < self.q)).expand(b, -1)
+        j = torch.arange(self.w, device=dev) - self.w//2 + self.acs//2
+        return ((j >= 0) & (j < self.acs)).expand(b, -1)
 
     def info(self):
         return dict(ky=self.w, requested_R=self.r, actual_R=self.w/self.k,
                     lines_per_phase_per_sweep=self.q, lines=self.k, sweeps=self.beats,
-                    acs=self.q, cumulative=[self.q*j for j in range(1, self.beats+1)])
+                    acs=self.acs, cumulative=[self.q*j for j in range(1, self.beats+1)])
+
+
+@dataclass(frozen=True)
+class Horizon:
+    """Known before choosing anything. Remaining includes the pending sweep."""
+    w: int
+    q: int
+    completed: int
+    remaining: int
+
+    @classmethod
+    def at(cls, schedule, completed):
+        if not 0 <= completed < schedule.beats:
+            raise ValueError("no remaining sweep")
+        return cls(schedule.w, schedule.q, completed, schedule.beats-completed)
+
+    def features(self, like):
+        b, h, q, w = self.completed, self.remaining, self.q, self.w
+        return like.new_tensor([math.log1p(b), math.log1p(h), math.log1p(q),
+                                b*q/w, h*q/w, q/w, b/(b+h), float(h == 1)])
 
 
 @dataclass(frozen=True)
@@ -75,7 +102,7 @@ class Belief:
                           as_real(self.correction), p.std(1, correction=0)[:, None]), 1)[:, None]
 
 
-def receive(data, plan, q, previous=None):
+def receive(data, plan, q, previous=None, *, reserved=0):
     """The sole point at which the simulator reveals a complete new measurement."""
     t, _, _, w = data.shape
     if (t < 2 or plan.shape != (t, w) or plan.dtype != torch.bool
@@ -83,9 +110,9 @@ def receive(data, plan, q, previous=None):
         raise ValueError("bad whole-sweep action")
     observed = reveal(data, plan)
     if previous is None:
-        ctr = Schedule(w, 16, q).center(1, plan.device)
-        if not torch.equal(plan, ctr.expand_as(plan)):
-            raise ValueError("cold sweep must be the common ACS")
+        ctr = Schedule(w, 16, q, reserved).center(1, plan.device)
+        if (ctr & ~plan).any():
+            raise ValueError("missing reserved calibration lines")
         s = maps(observed.mean(0, keepdim=True), ctr)
         return Tape(observed, plan, plan, s, 1)
     if previous.obs.shape != data.shape or (plan & previous.mask).any():
@@ -258,6 +285,19 @@ class Action:
     scores: torch.Tensor
     logp: torch.Tensor
     predicted: torch.Tensor
+    horizon: Horizon | None = None
+
+
+class BudgetModulation(nn.Module):
+    """Change the relative value of actions, never the observation posterior."""
+    def __init__(self, d):
+        super().__init__()
+        self.film = nn.Sequential(nn.Linear(8, d), nn.SiLU(), nn.Linear(d, 2*d))
+
+    def forward(self, features, horizon):
+        gain, shift = self.film(horizon.features(features)).chunk(2, -1)
+        # A constant added to every logit would cancel under softmax.
+        return features*(1+gain.tanh()) + F.silu(features+shift)-F.silu(features)
 
 
 class Planner(nn.Module):
@@ -278,13 +318,47 @@ class Planner(nn.Module):
         self.unary = nn.Linear(d, 1)
         self.keys = nn.Linear(d, 12)
         self.weights = nn.Linear(d, 4)
+        self.modulation = None
+        self.start = None
 
-    def forward(self, tape, belief, geometry, q, seed=None, temperature=.55):
+    def enable_horizon(self, flexible_start):
+        d = self.keys.in_features
+        self.modulation = BudgetModulation(d)
+        if flexible_start:
+            self.start = nn.Sequential(nn.Linear(9, d), nn.SiLU(), nn.Linear(d, d), nn.SiLU())
+
+    def initial_plan(self, schedule, phases, geometry, seed=None, temperature=.55):
+        """A simultaneous, premeasurement plan. No patient values, even from ACS."""
+        if self.start is None or schedule.acs >= schedule.q:
+            raise ValueError("no flexible slots")
+        w = schedule.w
+        known = schedule.center(phases, geometry.device)
+        phase = torch.arange(phases, device=geometry.device)*(2*math.pi/phases)
+        ky = (torch.arange(w, device=geometry.device)-w//2)/(w/2)
+        z = torch.stack(torch.broadcast_tensors(phase[:, None].sin(), phase[:, None].cos(),
+                                                ky, ky.abs(), known.float()), -1)
+        proto = geometry.reshape(1, 1, 4).expand(phases, w, -1)
+        h = self.start(torch.cat((z, proto), -1)).permute(2, 0, 1)[None]
+        action = self.select(h, known, schedule.q-schedule.acs, seed, temperature,
+                             Horizon.at(schedule, 0))
+        return replace(action, delta=action.delta | known)
+
+    def forward(self, tape, belief, geometry, q, seed=None, temperature=.55, *, schedule=None):
         z = line_features(tape, belief, geometry)
         t, w = tape.mask.shape
         if q < 1 or (tape.mask.sum(1)+q > w).any():
             raise ValueError("no room for a complete plan")
+        clock = None
+        if self.modulation is not None:
+            if (schedule is None or schedule.q != q or schedule.w != w
+                    or (tape.mask.sum(1) != tape.sweep*q).any()):
+                raise ValueError("missing or mismatched planning budget")
+            clock = Horizon.at(schedule, tape.sweep)
         h = self.embed(z.permute(2, 0, 1)[None])
+        return self.select(h, tape.mask, q, seed, temperature, clock)
+
+    def select(self, h, known, q, seed, temperature, clock):
+        t, w = known.shape
         near = self.near(h)[0].permute(1, 2, 0)
         h = h[0].permute(1, 2, 0)
         query, key, value = self.att(h.mean(1)).chunk(3, -1)
@@ -292,16 +366,19 @@ class Planner(nn.Module):
         all_phase = (relation@h.flatten(1)).view_as(h)
         shared = (relation@value)[:, None] + h.mean(1, keepdim=True)
         x = self.merge(torch.cat((h, near, all_phase, shared.expand_as(h)), -1))
+        # The forecast-error target concerns the measured history alone.
         predicted = self.error(x).squeeze(-1)
+        if clock is not None:
+            x = self.modulation(x, clock)
         primary = predicted + self.unary(x).squeeze(-1)
         keys = F.normalize(self.keys(x), dim=-1)
         weights = self.weights(x)
-        idx = torch.arange(w, device=z.device)
-        delta = torch.zeros_like(tape.mask)
-        logp = torch.zeros(t, device=z.device)
+        idx = torch.arange(w, device=h.device)
+        delta = torch.zeros_like(known)
+        logp = torch.zeros(t, device=h.device)
         if seed is not None:
-            gen = torch.Generator(device=z.device).manual_seed(seed)
-            u = torch.rand(q, t, w, generator=gen, device=z.device).clamp_(1e-6, 1-1e-6)
+            gen = torch.Generator(device=h.device).manual_seed(seed)
+            u = torch.rand(q, t, w, generator=gen, device=h.device).clamp_(1e-6, 1-1e-6)
             gumbel = -(-u.log()).log()
         for i in range(q):
             a = delta.float()
@@ -309,7 +386,7 @@ class Planner(nn.Module):
             sim = (pool[:, None]*keys).sum(-1)
             nearby = F.avg_pool1d(a[:, None], 5, stride=1, padding=2)[:, 0]
             interactions = torch.stack((sim, nearby, relation@a, relation@nearby), dim=-1)
-            scores = (primary+(weights*interactions).sum(-1)).masked_fill(tape.mask | delta, -torch.inf)
+            scores = (primary+(weights*interactions).sum(-1)).masked_fill(known | delta, -torch.inf)
             if i == 0:
                 initial = scores
             if seed is None:
@@ -319,7 +396,7 @@ class Planner(nn.Module):
                 j = (scaled+gumbel[i]).argmax(1)
                 logp = logp + scaled.log_softmax(1).gather(1, j[:, None])[:, 0]
             delta = delta | (j[:, None] == idx)
-        return Action(delta, initial, logp, predicted)
+        return Action(delta, initial, logp, predicted, clock)
 
 
 @dataclass(frozen=True)
@@ -330,11 +407,29 @@ class Endpoint:
 
 
 class System(nn.Module):
-    def __init__(self, redraw=False, *, width=20, policy=64, reader=24, cascades=6, cg=3):
+    def __init__(self, redraw=False, *, width=20, policy=64, reader=24, cascades=6, cg=3,
+                 budgeted=False, flexible_start=False):
         super().__init__()
         self.flow = Transport(width, redraw=redraw)
         self.planner = Planner(policy)
         self.reader = CycleReader(reader, cascades, cg)
+        self.budgeted = budgeted
+        self.flexible_start = flexible_start
+        if flexible_start and not budgeted:
+            raise ValueError("flexible start requires budget conditioning")
+        if budgeted:
+            self.planner.enable_horizon(flexible_start)
+
+    def protocol(self, schedule):
+        # Keep one common calibration basis per slice for all stopping budgets.
+        if self.flexible_start:
+            reserved = max(4, (schedule.w+24)//25)
+            if reserved >= schedule.q:
+                raise ValueError("this grid has no free initial slots")
+            return replace(schedule, reserved=reserved)
+        if schedule.acs != schedule.q:
+            raise ValueError("fixed first sweep requires all its lines")
+        return schedule
 
     def update(self, tape, prior, seed, action=None):
         inputs = self.flow.prepare(tape, prior, seed)
@@ -346,18 +441,28 @@ class System(nn.Module):
             return self.reader(tape.obs[:, None], tape.mask[:, None], tape.sens,
                                point.belief.context())
 
-    def cold(self, data, schedule, seed):
-        center = schedule.center(len(data), data.device)
-        return self.update(receive(data, center, schedule.q), None, seed)
+    def cold(self, data, schedule, seed, geometry=None, draw=None, temperature=.55):
+        if data.shape[-1] != schedule.w or self.protocol(schedule) != schedule:
+            raise ValueError("incorrect first-sweep calibration protocol")
+        action = None
+        if self.flexible_start:
+            action = self.planner.initial_plan(schedule, len(data), geometry, draw, temperature)
+            plan = action.delta
+        else:
+            plan = schedule.center(len(data), data.device)
+        tape = receive(data, plan, schedule.q, reserved=schedule.acs)
+        return self.update(tape, None, seed, action)
 
-    def step(self, data, old, geometry, q, seed, draw=None, temperature=.55):
-        action = self.planner(old.tape, old.belief, geometry, q, draw, temperature)
+    def step(self, data, old, geometry, q, seed, draw=None, temperature=.55, *, schedule=None):
+        action = self.planner(old.tape, old.belief, geometry, q, draw, temperature,
+                              schedule=schedule)
         tape = receive(data, action.delta, q, old.tape)
         return self.update(tape, old.belief, seed, action)
 
     def acquire(self, data, geometry, schedule, seed):
-        point, _ = self.cold(data, schedule, seed)
+        schedule = self.protocol(schedule)
+        point, _ = self.cold(data, schedule, seed, geometry)
         yield point
         for _ in range(1, schedule.beats):
-            point, _ = self.step(data, point, geometry, schedule.q, seed)
+            point, _ = self.step(data, point, geometry, schedule.q, seed, schedule=schedule)
             yield point
