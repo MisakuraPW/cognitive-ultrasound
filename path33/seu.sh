@@ -16,7 +16,7 @@ dir="$base/$task"
 archive="$base/$rev.tar"
 resources=(--gres=gpu:1)
 case $task in
-  moments|projection|readers) limit=03:00:00;resources=() ;;
+  moments|projection|readers|lens) limit=03:00:00;resources=() ;;
   echo|roll) limit=16:00:00 ;;
   cine-transport|cine-horizon) [[ -f "$repo/path33/cine.py" ]]; limit=10:00:00 ;;
   *) exit 20 ;;
@@ -24,16 +24,20 @@ esac
 name=p33-$task
 if [[ $mode == submit ]]; then
   part=$4
-  if [[ $task == moments || $task == projection || $task == readers ]]; then
+  if [[ $task == moments || $task == projection || $task == readers || $task == lens ]]; then
     [[ $part == 6126-24C-192G || $part == 6240-36C-192G ]]
-    if [[ $task != moments ]]; then [[ -s "$base/moments/ok.json" ]]; fi
+    if [[ $task == projection || $task == readers ]]; then [[ -s "$base/moments/ok.json" ]]; fi
   else
     [[ $part =~ ^(gpuB|miggpuB|gpu-L20|gpu-A6000)$ ]]
   fi
   [[ $(git -C "$repo" rev-parse HEAD) == "$rev" ]]
   git -C "$repo" diff --quiet "$rev" -- path33
   deps=()
-  if [[ $task == cine-* ]]; then
+  if [[ $task == lens ]]; then
+    [[ $# == 5 && $5 == 2128746 ]]
+    grep -q 'Submitted batch job 2128746 ' "$base/echo.receipt"
+    deps=("--dependency=afterok:$5" --kill-on-invalid-dep=yes)
+  elif [[ $task == cine-* ]]; then
     [[ $# == 5 && $5 =~ ^[0-9]+$ ]]
     deps=("--dependency=afterok:$5" --kill-on-invalid-dep=yes)
   else
@@ -82,7 +86,7 @@ export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_TH
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/src:$PWD"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 unset LD_LIBRARY_PATH
-if [[ $task == moments || $task == projection || $task == readers ]]; then
+if [[ $task == moments || $task == projection || $task == readers || $task == lens ]]; then
   export M27_ROOT="$shared/jobs/meas27"
   exec "$py" -u -m "path33.$task"
 fi

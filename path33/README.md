@@ -154,3 +154,24 @@ Positive interaction is the sum of both matching advantages, not necessarily
 a rank reversal. Prior joint-risk numbers must reproduce. This is still
 exploratory, with test data previously inspected. No further neural model
 selection is made on these videos.
+
+## Stored trajectory audit (lens, CPU post-processing)
+
+Run after echo completes. This reads the precomputed 33-point H64 paths
+for the five validation sentinel batches. Each panel holds fixed two scalar
+candidate forecasts (mean over depth, low band, A and B). There is no
+per-step coordinate fit. One validation event is selected using distance
+to the median ranks of projected source spread, endpoint displacement,
+excess arc length and the absolute E2 decision margin. Require twelve
+events on each side. Neither outcomes, solver disagreement nor test-set
+examples enter the selection. Plot coordinates are translated and divided
+by one shared start RMS. The connected path is a set of Heun endpoints
+in the model's internal time before clipping. The accompanying strip uses
+a fresh candidate pair for each time and aligns their labels to H32.
+
+For all eligible val/test times, form quartiles of absolute H32 score gap
+within each video and comparison. Report per-video macro summaries.
+Opportunity at a disagreement is the observed absolute cost weighted by
+the extent of the choice change, without assuming H32 is the correct
+decision. These exploratory statistics do not train a new network, alter
+the policy, require raw scans or select a new checkpoint.
